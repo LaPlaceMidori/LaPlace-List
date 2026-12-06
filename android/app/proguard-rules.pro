@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class com.laplacelist.android.data.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft ground shadow under layered checklist card (strictly within 66dp safe zone) -->
+    <path
+        android:fillAlpha="0.28"
+        android:fillColor="#FF07261E"
+        android:pathData="M37,34.5 L71,34.5 C75.7,34.5 79.5,38.3 79.5,43.0 L79.5,71.0 C79.5,75.7 75.7,79.5 71,79.5 L37,79.5 C32.3,79.5 28.5,75.7 28.5,71.0 L28.5,43.0 C28.5,38.3 32.3,34.5 37,34.5 Z" />
+
+    <!-- Translucent mint back stacked sheet mirroring Reader's page-fan depth -->
+    <path
+        android:fillAlpha="0.48"
+        android:fillColor="#FFB7F0DF"
+        android:pathData="M37.5,33.5 L70.5,33.5 C75.2,33.5 79.0,37.3 79.0,42.0 L79.0,69.5 C79.0,74.2 75.2,78.0 70.5,78.0 L37.5,78.0 C32.8,78.0 29.0,74.2 29.0,69.5 L29.0,42.0 C29.0,37.3 32.8,33.5 37.5,33.5 Z" />
+
+    <!-- Primary crisp white rounded checklist card -->
+    <path android:pathData="M37.0,29.5 L68.5,29.5 C73.2,29.5 77.0,33.3 77.0,38.0 L77.0,66.5 C77.0,71.2 73.2,75.0 68.5,75.0 L37.0,75.0 C32.3,75.0 28.5,71.2 28.5,66.5 L28.5,38.0 C28.5,33.3 32.3,29.5 37.0,29.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="77.0"
+                android:endY="75.0"
+                android:startX="28.5"
+                android:startY="29.5"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0.58" />
+                <item
+                    android:color="#FFE8F8F2"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Row 1: Completed check dot + crisp task bar -->
+    <path
+        android:fillColor="#FF2E9E83"
+        android:pathData="M39.0,39.5 m-3.0,0 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0" />
+    <path
+        android:fillAlpha="0.34"
+        android:fillColor="#FF2E9E83"
+        android:pathData="M46.5,38.0 L67.5,38.0 C68.3,38.0 69.0,38.7 69.0,39.5 C69.0,40.3 68.3,41.0 67.5,41.0 L46.5,41.0 C45.7,41.0 45.0,40.3 45.0,39.5 C45.0,38.7 45.7,38.0 46.5,38.0 Z" />
+
+    <!-- Row 2: Active task ring + clean bar -->
+    <path
+        android:fillAlpha="0.45"
+        android:fillColor="#FF2E9E83"
+        android:fillType="evenOdd"
+        android:pathData="M39.0,51.2 m-3.0,0 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0 M39.0,51.2 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+    <path
+        android:fillAlpha="0.26"
+        android:fillColor="#FF2E9E83"
+        android:pathData="M46.5,49.7 L65.5,49.7 C66.3,49.7 67.0,50.4 67.0,51.2 C67.0,52.0 66.3,52.7 65.5,52.7 L46.5,52.7 C45.7,52.7 45.0,52.0 45.0,51.2 C45.0,50.4 45.7,49.7 46.5,49.7 Z" />
+
+    <!-- Row 3: Active task ring + shorter bar (leaving clean breathing room for badge) -->
+    <path
+        android:fillAlpha="0.35"
+        android:fillColor="#FF2E9E83"
+        android:fillType="evenOdd"
+        android:pathData="M39.0,62.8 m-3.0,0 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0 M39.0,62.8 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="#FF2E9E83"
+        android:pathData="M46.5,61.3 L57.0,61.3 C57.8,61.3 58.5,62.0 58.5,62.8 C58.5,63.6 57.8,64.3 57.0,64.3 L46.5,64.3 C45.7,64.3 45.0,63.6 45.0,62.8 C45.0,62.0 45.7,61.3 46.5,61.3 Z" />
+
+    <!-- Precision checkmark badge shadow -->
+    <path
+        android:fillAlpha="0.24"
+        android:fillColor="#FF3A1812"
+        android:pathData="M71.5,69.6 m-10.2,0 a10.2,10.2 0 1,0 20.4,0 a10.2,10.2 0 1,0 -20.4,0" />
+
+    <!-- Warm amber-coral checkmark seal matching Reader's warm coral bookmark accent -->
+    <path android:pathData="M71.5,68.0 m-10.2,0 a10.2,10.2 0 1,0 20.4,0 a10.2,10.2 0 1,0 -20.4,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="81.7"
+                android:endY="78.2"
+                android:startX="61.3"
+                android:startY="57.8"
+                android:type="linear">
+                <item
+                    android:color="#FFFFC27A"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFF8A5C"
+                    android:offset="0.52" />
+                <item
+                    android:color="#FFFF5C7A"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp white precision checkmark inside badge -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M67.0,68.2 L70.2,71.4 L76.4,64.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.9" />
+
+</vector>

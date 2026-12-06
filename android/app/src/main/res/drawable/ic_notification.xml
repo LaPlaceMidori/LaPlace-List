@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1280"
+    android:viewportHeight="1280">
+    <!-- LaPlace List official 6-petal flower monochrome silhouette for Android status bar & Material You themed icon -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M640.162,621.835c52.267,-53.653 84.464,-126.954 84.464,-207.775c0,-80.82 -32.197,-154.121 -84.464,-207.774c-52.267,53.653 -84.464,126.954 -84.464,207.774c0,80.821 32.197,154.122 84.464,207.775z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M655.896,631.732c20.332,-72.092 67.714,-136.626 137.707,-177.036c69.992,-40.41 149.571,-49.177 222.167,-30.739c-20.329,72.091 -67.71,136.625 -137.703,177.036c-69.993,40.41 -149.571,49.177 -222.171,30.739z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M656.215,649.945c72.599,-18.438 152.178,-9.671 222.17,30.739c69.993,40.41 117.375,104.944 137.705,177.036c-72.598,18.438 -152.176,9.671 -222.169,-30.74c-69.993,-40.41 -117.374,-104.944 -137.706,-177.035z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M640.1,658.233c-52.267,53.654 -84.464,126.955 -84.464,207.775c0,80.821 32.197,154.122 84.464,207.772c52.267,-53.65 84.464,-126.951 84.464,-207.772c0,-80.82 -32.197,-154.121 -84.464,-207.775z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M624.109,649.505c-72.599,-18.437 -152.178,-9.671 -222.171,30.74c-69.992,40.41 -117.374,104.944 -137.706,177.035c72.599,18.438 152.178,9.671 222.171,-30.739c69.992,-40.41 117.374,-104.944 137.706,-177.036z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M624.427,630.995c-20.331,-72.092 -67.713,-136.626 -137.706,-177.036c-69.992,-40.41 -149.571,-49.177 -222.17,-30.739c20.332,72.091 67.713,136.625 137.706,177.035c69.993,40.411 149.571,49.178 222.17,30.74z" />
+</vector>

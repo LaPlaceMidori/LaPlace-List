@@ -1,0 +1,16 @@
+services:
+  laplace-server:
+    build: ./server
+    container_name: laplace-list-server
+    restart: unless-stopped
+    ports:
+      # 如前置 Nginx/Caddy 反代，建议改为 "127.0.0.1:3721:3721"
+      - "3721:3721"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3721
+      DATA_DIR: /data
+      # 建议在根目录 .env 中设置强随机密钥；留空则在首次启动自动生成并输出到日志
+      LAPLACE_API_KEY: "${LAPLACE_API_KEY:-}"
+    volumes:
+      - ./server-data:/data

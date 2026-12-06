@@ -1,0 +1,24 @@
+[package]
+name = "laplace-server"
+version = "2.0.0"
+edition = "2021"
+description = "LaPlace List ultra-lightweight headless Rust data & sync server"
+
+[dependencies]
+rusqlite = "0.32"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+sha2 = "0.10"
+sha1 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

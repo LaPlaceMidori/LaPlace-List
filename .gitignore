@@ -1,0 +1,89 @@
+# ==============================================================================
+# LaPlace List — Unified .gitignore (Rust Server + macOS SwiftUI + Android)
+# ==============================================================================
+
+# --- OS & Editor Metadata ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+*.iml
+.fleet/
+
+# --- Secrets, Environment & Local Credentials ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+*.cer
+secrets.*
+credentials.*
+
+# --- Runtime Databases, Backups & User Data ---
+server/data/*
+!server/data/.gitkeep
+server-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.backup.json
+*-备份-*.json
+server.zip
+
+# --- Top-Level Build Artifacts ---
+build/
+dist/
+out/
+*.apk
+*.aab
+*.dmg
+*.app/
+*.ipa
+
+# --- Rust Server (server/) ---
+server/target/
+**/target/
+**/*.rs.bk
+
+# --- Apple / SwiftPM / Xcode (macos/ & design-system/apple/) ---
+.build/
+.swiftpm/
+Package.resolved
+DerivedData/
+xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.hmap
+*.dSYM.zip
+*.dSYM
+
+# --- Android / Gradle (android/ & design-system/android/) ---
+local.properties
+.gradle/
+.kotlin/
+.cxx/
+captures/
+**/build/
+*.ap_
+*.dex
+*.class
+*.log
+proguard/
+lint-results*.html
+lint-results*.xml

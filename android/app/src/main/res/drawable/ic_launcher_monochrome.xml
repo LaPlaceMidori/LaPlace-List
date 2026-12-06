@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome checklist card with non-overlapping negative-space rows and checkmark cutout -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M37.0,29.5 L71.0,29.5 C75.7,29.5 79.5,33.3 79.5,38.0 L79.5,70.0 C79.5,74.7 75.7,78.5 71.0,78.5 L37.0,78.5 C32.3,78.5 28.5,74.7 28.5,70.0 L28.5,38.0 C28.5,33.3 32.3,29.5 37.0,29.5 Z M39.5,39.0 m-2.5,0 a2.5,2.5 0 1,0 5.0,0 a2.5,2.5 0 1,0 -5.0,0 M46.5,37.5 L68.5,37.5 C69.3,37.5 70.0,38.2 70.0,39.0 C70.0,39.8 69.3,40.5 68.5,40.5 L46.5,40.5 C45.7,40.5 45.0,39.8 45.0,39.0 C45.0,38.2 45.7,37.5 46.5,37.5 Z M39.5,48.0 m-2.5,0 a2.5,2.5 0 1,0 5.0,0 a2.5,2.5 0 1,0 -5.0,0 M46.5,46.5 L65.5,46.5 C66.3,46.5 67.0,47.2 67.0,48.0 C67.0,48.8 66.3,49.5 65.5,49.5 L46.5,49.5 C45.7,49.5 45.0,48.8 45.0,48.0 C45.0,47.2 45.7,46.5 46.5,46.5 Z M44.2,63.8 L46.8,61.2 L51.2,65.6 L62.2,54.6 L64.8,57.2 L51.2,70.8 Z" />
+
+</vector>
