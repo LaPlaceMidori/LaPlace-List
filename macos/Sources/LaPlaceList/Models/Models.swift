@@ -36,7 +36,6 @@ struct BackupImportCounts: Codable, Sendable {
     let sections: Int?
     let tags: Int?
     let tasks: Int?
-    let filters: Int?
     let matrixViews: Int?
     let countdowns: Int?
     let stickyNotes: Int?
@@ -63,7 +62,6 @@ struct BackupImportDraft: Identifiable, Sendable {
     let sectionsCount: Int
     let tagsCount: Int
     let tasksCount: Int
-    let filtersCount: Int
     let calendarsCount: Int
     let calendarEventsCount: Int
     let subscriptionsCount: Int
@@ -71,7 +69,7 @@ struct BackupImportDraft: Identifiable, Sendable {
     let stickyNotesCount: Int
 
     var totalItemCount: Int {
-        listsCount + tasksCount + calendarsCount + calendarEventsCount + subscriptionsCount + tagsCount + filtersCount + countdownsCount + stickyNotesCount
+        listsCount + tasksCount + calendarsCount + calendarEventsCount + subscriptionsCount + tagsCount + countdownsCount + stickyNotesCount
     }
 
     static func parse(data: Data, fileName: String) -> BackupImportDraft? {
@@ -79,7 +77,7 @@ struct BackupImportDraft: Identifiable, Sendable {
             return nil
         }
         let format = obj["format"] as? String
-        let arrayKeys = ["tasks", "lists", "folders", "calendarEvents", "calendars", "calendarSubscriptions", "tags", "filters", "countdowns", "stickyNotes"]
+        let arrayKeys = ["tasks", "lists", "folders", "calendarEvents", "calendars", "calendarSubscriptions", "tags", "countdowns", "stickyNotes"]
         let hasKnownShape = format == "laplace-list-backup" || arrayKeys.contains { obj[$0] is [Any] }
         guard hasKnownShape else { return nil }
 
@@ -101,7 +99,6 @@ struct BackupImportDraft: Identifiable, Sendable {
             sectionsCount: arrCount("sections"),
             tagsCount: arrCount("tags"),
             tasksCount: arrCount("tasks"),
-            filtersCount: arrCount("filters"),
             calendarsCount: arrCount("calendars"),
             calendarEventsCount: arrCount("calendarEvents", "calendar_events"),
             subscriptionsCount: arrCount("calendarSubscriptions", "calendar_subscriptions"),
@@ -397,59 +394,6 @@ struct TaskItem: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-struct FilterCondition: Codable, Sendable {
-    let field: String
-    let op: String
-    let value: StringOrInt
-}
-
-enum StringOrInt: Codable, Sendable {
-    case string(String)
-    case int(Int)
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if let i = try? c.decode(Int.self) { self = .int(i); return }
-        if let s = try? c.decode(String.self) { self = .string(s); return }
-        self = .string("")
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        switch self {
-        case .string(let s): try c.encode(s)
-        case .int(let i): try c.encode(i)
-        }
-    }
-
-    var stringValue: String {
-        switch self {
-        case .string(let s): return s
-        case .int(let i): return String(i)
-        }
-    }
-
-    var intValue: Int {
-        switch self {
-        case .int(let i): return i
-        case .string(let s): return Int(s) ?? 0
-        }
-    }
-}
-
-struct FilterRules: Codable, Sendable {
-    let logic: String?
-    let conditions: [FilterCondition]?
-}
-
-struct FilterItem: Codable, Identifiable, Sendable {
-    let id: String
-    var name: String
-    var icon: String?
-    var color: String?
-    var rules: FilterRules?
-}
-
 struct MatrixQuadrants: Codable, Sendable {
     var q1: String?
     var q2: String?
@@ -712,7 +656,6 @@ struct BootstrapResponse: Codable, Sendable {
     let calendarEvents: [CalendarEventItem]?
     let calendarSubscriptions: [CalendarSubscriptionItem]?
     let calendarPresets: [CalendarPresetItem]?
-    let filters: [FilterItem]
     let matrixViews: [MatrixViewItem]
     let countdowns: [CountdownItem]
     let stickyNotes: [StickyNoteItem]
@@ -757,18 +700,7 @@ struct ListDistItem: Codable, Identifiable, Sendable {
     let count: Int
 }
 
-struct MedalItem: Codable, Identifiable, Sendable {
-    let id: String
-    let icon: String
-    let name: String
-    let desc: String
-    let unlocked: Bool
-}
-
 struct StatsOverview: Codable, Sendable {
-    let achievementScore: Int
-    let level: Int
-    let levelTitle: String
     let totalTasks: Int
     let doneTasks: Int
     let todoTasks: Int?
@@ -778,7 +710,6 @@ struct StatsOverview: Codable, Sendable {
     let completionRate: Int
     let dailyTrend: [DailyTrendItem]
     let byList: [ListDistItem]
-    let medals: [MedalItem]
 }
 
 struct ActivityItem: Codable, Identifiable, Sendable {
@@ -894,7 +825,6 @@ enum TaskScope: Hashable, Sendable {
     case trash
     case list(String)
     case tag(String)
-    case filter(String)
 }
 
 enum SidebarSelection: Hashable, Sendable {

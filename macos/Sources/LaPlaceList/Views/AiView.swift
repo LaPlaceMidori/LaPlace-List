@@ -48,7 +48,7 @@ struct AiView: View {
             LPAISuggestionItem(
                 id: "kanban",
                 title: "目标拆解建看板",
-                prompt: "我想推进一个新目标，请帮我新建专属清单、建立看板分组列并拆解关键步骤。",
+                prompt: "我想推进一个新目标，请帮我新建专属清单并拆解关键步骤。",
                 systemImage: "rectangle.split.3x1"
             ),
             LPAISuggestionItem(
@@ -59,10 +59,10 @@ struct AiView: View {
                 isHighlighted: true
             ),
             LPAISuggestionItem(
-                id: "filter",
-                title: "新建高优过滤器",
-                prompt: "请帮我创建一个「高优待推进」过滤器，筛选出高优先级待办任务。",
-                systemImage: "line.3.horizontal.decrease"
+                id: "tags",
+                title: "整理标签与优先级",
+                prompt: "请帮我梳理当前待办任务，补充合适的标签与优先级分类。",
+                systemImage: "number"
             ),
         ]
     }

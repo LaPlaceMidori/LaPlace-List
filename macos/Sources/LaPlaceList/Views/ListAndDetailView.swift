@@ -6,10 +6,8 @@ import SwiftUI
 struct ListAndDetailView: View {
     @EnvironmentObject var store: AppStore
     @LPAmbient private var ambient
-    @AppStorage("today.layoutMode") private var todayLayout: String = "unified"
 
     @State private var quickText = ""
-    @State private var quickAddKind: String = "task" // "task" | "event" (in Today scope)
     @State private var quickTaskHasTodayDate: Bool = true
     @State private var collapsedGroups: Set<String> = []
     @State private var showEmptyTrashConfirm = false
@@ -23,32 +21,6 @@ struct ListAndDetailView: View {
         return nil
     }
 
-    private var calendars: [CalendarBookItem] {
-        CalendarEventHelper.activeCalendars(store.data?.calendars)
-    }
-
-    private var todayEvents: [CalendarEventItem] {
-        guard isTodayScope else { return [] }
-        let all = CalendarEventHelper.events(
-            on: nowTick,
-            calendars: store.data?.calendars,
-            events: store.data?.calendarEvents
-        )
-        let q = store.searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return all }
-        return all.filter {
-            $0.title.lowercased().contains(q)
-                || $0.location.lowercased().contains(q)
-                || $0.notes.lowercased().contains(q)
-        }
-    }
-
-    private var visibleTodayEvents: [CalendarEventItem] {
-        guard !store.showCompleted else { return todayEvents }
-        let td = DateHelper.offsetKey(0, from: nowTick)
-        return todayEvents.filter { CalendarEventHelper.liveState($0, on: td, now: nowTick) != .past }
-    }
-
     private var pageTitle: String {
         switch store.scope {
         case .today: return "今天"
@@ -60,7 +32,6 @@ struct ListAndDetailView: View {
         case .trash: return "垃圾桶"
         case .list(let lid): return store.data?.lists.first(where: { $0.id == lid })?.name ?? "清单"
         case .tag(let tg): return "#\(tg)"
-        case .filter(let fid): return store.data?.filters.first(where: { $0.id == fid })?.name ?? "过滤器"
         }
     }
 
@@ -74,10 +45,8 @@ struct ListAndDetailView: View {
             f.locale = Locale(identifier: "zh_CN")
             f.dateFormat = "M月d日 EEEE"
             let dateStr = f.string(from: nowTick)
-            let evCnt = visibleTodayEvents.count
             let taskCnt = openTasks.count
-            if evCnt == 0 && taskCnt == 0 { return dateStr }
-            return "\(dateStr) · \(evCnt) 项日程 · \(taskCnt) 项待办"
+            return taskCnt > 0 ? "\(dateStr) · \(taskCnt) 项待办" : dateStr
         }
         let cnt = openTasks.count
         return cnt > 0 ? "\(cnt) 项待办" : ""
@@ -113,23 +82,6 @@ struct ListAndDetailView: View {
         case .trash: list = []
         case .list(let lid): list = all.filter { $0.list_id == lid }
         case .tag(let tg): list = all.filter { $0.tags.contains(tg) }
-        case .filter(let fid):
-            list = all
-            if let flt = store.data?.filters.first(where: { $0.id == fid }), let conds = flt.rules?.conditions {
-                let isOr = flt.rules?.logic == "OR"
-                list = all.filter { t in
-                    let check: (FilterCondition) -> Bool = { c in
-                        switch c.field {
-                        case "priority": return c.op == "gte" ? t.priority >= c.value.intValue : t.priority == c.value.intValue
-                        case "status": return t.status == c.value.stringValue
-                        case "tag": return t.tags.contains(c.value.stringValue)
-                        case "list_id": return (t.list_id ?? "") == c.value.stringValue
-                        default: return true
-                        }
-                    }
-                    return isOr ? conds.contains(where: check) : conds.allSatisfy(check)
-                }
-            }
         }
 
         let q = store.searchText.trimmingCharacters(in: .whitespaces).lowercased()
@@ -201,82 +153,26 @@ struct ListAndDetailView: View {
     private var isDoneScope: Bool { store.scope == .done || store.scope == .wontdo }
     private var isTrashScope: Bool { store.scope == .trash }
 
-    private enum TodayStreamEntry: Identifiable {
-        case event(CalendarEventItem, Int)
-        case task(TaskItem, TodayTaskSlot)
-
-        var id: String {
-            switch self {
-            case .event(let ev, _): return "ev_\(ev.id)"
-            case .task(let t, _): return "tk_\(t.id)"
-            }
+    private var sortedTodayOpenTasks: [(TaskItem, TodayTaskSlot)] {
+        let pairs = openTasks.map { ($0, TaskTimeHelper.todaySlot(for: $0, now: nowTick)) }
+        guard store.sortMode == "default" else { return pairs }
+        return pairs.sorted { a, b in
+            if a.0.is_pinned != b.0.is_pinned { return a.0.is_pinned && !b.0.is_pinned }
+            if a.1.sortMinutes != b.1.sortMinutes { return a.1.sortMinutes < b.1.sortMinutes }
+            if a.1.subOrder != b.1.subOrder { return a.1.subOrder < b.1.subOrder }
+            if a.0.priority != b.0.priority { return a.0.priority > b.0.priority }
+            return (a.0.created_at ?? "") < (b.0.created_at ?? "")
         }
-
-        var sortMinutes: Int {
-            switch self {
-            case .event(_, let mins): return mins
-            case .task(_, let slot): return slot.sortMinutes
-            }
-        }
-
-        var kindOrder: Int {
-            switch self {
-            case .event: return 0
-            case .task: return 1
-            }
-        }
-
-        var subOrder: Int {
-            switch self {
-            case .event: return 0
-            case .task(_, let slot): return slot.subOrder
-            }
-        }
-    }
-
-    private var calendarMap: [String: CalendarBookItem] {
-        CalendarEventHelper.calendarLookup(store.data?.calendars)
-    }
-
-    private var pinnedTodaySpecialEvents: [CalendarEventItem] {
-        guard isTodayScope else { return [] }
-        return visibleTodayEvents.filter { CalendarEventHelper.isPinnedSpecial($0, calendarMap: calendarMap) }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             headerBar
 
-            // Pinned top special-date strip in Today scope (ONLY holiday & special calendars)
-            if isTodayScope && !pinnedTodaySpecialEvents.isEmpty {
-                let today = DateHelper.offsetKey(0, from: nowTick)
-                VStack(spacing: 4) {
-                    ForEach(pinnedTodaySpecialEvents) { ev in
-                        TodayScheduleRow(
-                            event: ev,
-                            calendars: calendars,
-                            liveState: CalendarEventHelper.liveState(ev, on: today, now: nowTick),
-                            isSelected: store.selectedEventId == ev.id
-                        ) {
-                            store.selectedTaskId = nil
-                            if store.selectedEventId == ev.id && store.showInspector {
-                                store.selectedEventId = nil
-                            } else {
-                                store.selectedEventId = ev.id
-                                store.showInspector = true
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, LPListTheme.pagePadding)
-                .padding(.vertical, LPTheme.Space.s)
-                Divider()
-            }
-
             ScrollViewReader { scrollProxy in
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
-                        if !isTodayScope && !isDoneScope && !isTrashScope {
+                        if !isDoneScope && !isTrashScope {
                             quickAddBar
                                 .padding(.top, 20)
                                 .padding(.bottom, 8)
@@ -301,7 +197,7 @@ struct ListAndDetailView: View {
                                 taskBlock(closedTasks)
                             }
                         } else if isTodayScope {
-                            todayUnifiedBody
+                            todayTasksBody
                         } else if openTasks.isEmpty && (!store.showCompleted || closedTasks.isEmpty) {
                             emptyPlaceholder(
                                 title: store.searchText.isEmpty ? "暂无待办" : "无匹配任务",
@@ -347,13 +243,24 @@ struct ListAndDetailView: View {
                     quickFocused = false
                 }
                 .onAppear {
-                    DispatchQueue.main.async {
-                        scrollProxy.scrollTo("first_active_anchor", anchor: .top)
+                    if store.showCompleted && !closedTasks.isEmpty {
+                        DispatchQueue.main.async {
+                            scrollProxy.scrollTo("first_active_anchor", anchor: .top)
+                        }
                     }
                 }
                 .onChange(of: store.scope) { _, _ in
-                    DispatchQueue.main.async {
-                        scrollProxy.scrollTo("first_active_anchor", anchor: .top)
+                    if store.showCompleted && !closedTasks.isEmpty {
+                        DispatchQueue.main.async {
+                            scrollProxy.scrollTo("first_active_anchor", anchor: .top)
+                        }
+                    }
+                }
+                .onChange(of: store.showCompleted) { _, show in
+                    if show && !closedTasks.isEmpty {
+                        DispatchQueue.main.async {
+                            scrollProxy.scrollTo("first_active_anchor", anchor: .top)
+                        }
                     }
                 }
             }
@@ -371,8 +278,6 @@ struct ListAndDetailView: View {
         .onExitCommand {
             if store.selectedTaskId != nil {
                 store.selectedTaskId = nil
-            } else if store.selectedEventId != nil {
-                store.selectedEventId = nil
             }
         }
         .onDeleteCommand {
@@ -393,193 +298,53 @@ struct ListAndDetailView: View {
         }
     }
 
-    // MARK: - Unified Today Body (Calendar Schedule + Tasks Together)
+    // MARK: - Today Tasks Body (Pure Tasks Only)
 
     @ViewBuilder
-    private var todayUnifiedBody: some View {
-        let today = DateHelper.offsetKey(0, from: nowTick)
-        let part = CalendarEventHelper.partitionDaySchedule(
-            events: visibleTodayEvents,
-            calendars: store.data?.calendars,
-            dayKey: today,
-            now: nowTick
-        )
-        let pastEvs = part.pastNormal
-        let activeEvs = part.activeNormal
-        let sortedTodayTasks: [(TaskItem, TodayTaskSlot)] = openTasks
-            .map { ($0, TaskTimeHelper.todaySlot(for: $0, now: nowTick)) }
-            .sorted { a, b in
-                if a.1.sortMinutes != b.1.sortMinutes { return a.1.sortMinutes < b.1.sortMinutes }
-                if a.1.subOrder != b.1.subOrder { return a.1.subOrder < b.1.subOrder }
-                if a.0.is_pinned != b.0.is_pinned { return a.0.is_pinned && !b.0.is_pinned }
-                if a.0.priority != b.0.priority { return a.0.priority > b.0.priority }
-                return (a.0.created_at ?? "") < (b.0.created_at ?? "")
-            }
-        let isEmptyAll = part.pinnedSpecial.isEmpty && part.orderedNormal.isEmpty && sortedTodayTasks.isEmpty && (!store.showCompleted || closedTasks.isEmpty)
+    private var todayTasksBody: some View {
+        let activeTasks = sortedTodayOpenTasks
+        let isEmptyAll = activeTasks.isEmpty && (!store.showCompleted || closedTasks.isEmpty)
 
         if isEmptyAll {
-            let hasHiddenCompleted = !store.showCompleted && (!todayEvents.isEmpty || !closedTasks.isEmpty)
+            let hasHiddenCompleted = !store.showCompleted && !closedTasks.isEmpty
             emptyPlaceholder(
                 title: store.searchText.isEmpty
-                    ? (hasHiddenCompleted ? "今日已全部完成" : "今天暂无安排")
-                    : "无匹配项",
+                    ? (hasHiddenCompleted ? "今日待办已全部完成" : "今天暂无待办任务")
+                    : "无匹配任务",
                 subtitle: "",
                 symbol: "sun.max"
             )
-        } else if todayLayout == "grouped" {
-            // Grouped Mode: Ended/completed above viewport -> First active anchor -> Active schedules -> Active tasks
-            if store.showCompleted && (!pastEvs.isEmpty || !closedTasks.isEmpty) {
-                VStack(spacing: 4) {
-                    if !pastEvs.isEmpty {
-                        scheduleBlock(pastEvs, dayKey: today)
-                            .opacity(0.55)
-                    }
-                    if !closedTasks.isEmpty {
-                        taskBlock(closedTasks)
-                            .opacity(0.55)
-                    }
-                }
-                .padding(.bottom, 10)
-            }
-
-            Color.clear.frame(height: 1).id("first_active_anchor")
-
-            if !activeEvs.isEmpty {
-                groupHeader(id: "today_events", title: "今日日程", count: activeEvs.count, isOverdue: false)
-                    .padding(.top, 8)
-                    .padding(.bottom, 6)
-                if !collapsedGroups.contains("today_events") {
-                    scheduleBlock(activeEvs, dayKey: today)
-                }
-            }
-
-            if !sortedTodayTasks.isEmpty {
-                groupHeader(id: "today_tasks", title: "今日待办", count: sortedTodayTasks.count, isOverdue: false)
-                    .padding(.top, 16)
-                    .padding(.bottom, 6)
-                if !collapsedGroups.contains("today_tasks") {
-                    VStack(spacing: 5) {
-                        ForEach(sortedTodayTasks, id: \.0.id) { t, slot in
-                            TodayStreamTaskRow(
-                                task: t,
-                                slot: slot,
-                                isSelected: store.selectedTaskId == t.id
-                            ) {
-                                store.selectedEventId = nil
-                                if store.selectedTaskId == t.id && store.showInspector {
-                                    store.selectedTaskId = nil
-                                } else {
-                                    store.selectedTaskId = t.id
-                                    store.showInspector = true
-                                }
-                            }
-                            .contextMenu { TaskContextMenu(task: t) }
-                        }
-                    }
-                }
-            }
         } else {
-            // Default Unified Chronological Stream:
-            // Ended timed schedules + completed tasks grayed out ABOVE viewport -> first_active_anchor -> active stream
-            let endedEventEntries: [TodayStreamEntry] = store.showCompleted
-                ? pastEvs.map { .event($0, CalendarEventHelper.sortMinutes($0)) }
-                : []
-            let endedTaskEntries: [TodayStreamEntry] = store.showCompleted
-                ? closedTasks.map { .task($0, TaskTimeHelper.todaySlot(for: $0, now: nowTick)) }
-                : []
-            let endedStream: [TodayStreamEntry] = (endedEventEntries + endedTaskEntries).sorted { $0.sortMinutes < $1.sortMinutes }
+            if store.showCompleted && !closedTasks.isEmpty {
+                groupHeader(id: "completed", title: "已完成", count: closedTasks.count, isOverdue: false)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
 
-            let activeEventEntries: [TodayStreamEntry] = activeEvs.map { .event($0, CalendarEventHelper.sortMinutes($0)) }
-            let activeTaskEntries: [TodayStreamEntry] = sortedTodayTasks.map { .task($0.0, $0.1) }
-            let activeStream: [TodayStreamEntry] = (activeEventEntries + activeTaskEntries).sorted { a, b in
-                if a.sortMinutes != b.sortMinutes { return a.sortMinutes < b.sortMinutes }
-                if a.kindOrder != b.kindOrder { return a.kindOrder < b.kindOrder }
-                if a.subOrder != b.subOrder { return a.subOrder < b.subOrder }
-                switch (a, b) {
-                case (.event(let ea, _), .event(let eb, _)):
-                    return ea.end_at < eb.end_at
-                case (.task(let ta, _), .task(let tb, _)):
-                    if ta.is_pinned != tb.is_pinned { return ta.is_pinned && !tb.is_pinned }
-                    if ta.priority != tb.priority { return ta.priority > tb.priority }
-                    return (ta.created_at ?? "") < (tb.created_at ?? "")
-                default:
-                    return a.kindOrder < b.kindOrder
+                if !collapsedGroups.contains("completed") {
+                    taskBlock(closedTasks)
+                        .opacity(0.55)
                 }
-            }
-
-            if !endedStream.isEmpty {
-                VStack(spacing: 5) {
-                    ForEach(endedStream) { entry in
-                        todayStreamEntryRow(entry, today: today)
-                    }
-                }
-                .opacity(0.55)
-                .padding(.bottom, 8)
             }
 
             Color.clear.frame(height: 1).id("first_active_anchor")
 
-            if !activeStream.isEmpty {
+            if !activeTasks.isEmpty {
+                Spacer().frame(height: 8)
                 VStack(spacing: 5) {
-                    ForEach(activeStream) { entry in
-                        todayStreamEntryRow(entry, today: today)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func todayStreamEntryRow(_ entry: TodayStreamEntry, today: String) -> some View {
-        switch entry {
-        case .event(let ev, _):
-            TodayScheduleRow(
-                event: ev,
-                calendars: calendars,
-                liveState: CalendarEventHelper.liveState(ev, on: today, now: nowTick),
-                isSelected: store.selectedEventId == ev.id
-            ) {
-                store.selectedTaskId = nil
-                if store.selectedEventId == ev.id && store.showInspector {
-                    store.selectedEventId = nil
-                } else {
-                    store.selectedEventId = ev.id
-                    store.showInspector = true
-                }
-            }
-        case .task(let t, let slot):
-            TodayStreamTaskRow(
-                task: t,
-                slot: slot,
-                isSelected: store.selectedTaskId == t.id
-            ) {
-                store.selectedEventId = nil
-                if store.selectedTaskId == t.id && store.showInspector {
-                    store.selectedTaskId = nil
-                } else {
-                    store.selectedTaskId = t.id
-                    store.showInspector = true
-                }
-            }
-            .contextMenu { TaskContextMenu(task: t) }
-        }
-    }
-
-    private func scheduleBlock(_ items: [CalendarEventItem], dayKey: String) -> some View {
-        VStack(spacing: 4) {
-            ForEach(items) { ev in
-                TodayScheduleRow(
-                    event: ev,
-                    calendars: calendars,
-                    liveState: CalendarEventHelper.liveState(ev, on: dayKey, now: nowTick),
-                    isSelected: store.selectedEventId == ev.id
-                ) {
-                    store.selectedTaskId = nil
-                    if store.selectedEventId == ev.id && store.showInspector {
-                        store.selectedEventId = nil
-                    } else {
-                        store.selectedEventId = ev.id
-                        store.showInspector = true
+                    ForEach(activeTasks, id: \.0.id) { t, slot in
+                        TodayStreamTaskRow(
+                            task: t,
+                            slot: slot,
+                            isSelected: store.selectedTaskId == t.id
+                        ) {
+                            if store.selectedTaskId == t.id && store.showInspector {
+                                store.selectedTaskId = nil
+                            } else {
+                                store.selectedTaskId = t.id
+                                store.showInspector = true
+                            }
+                        }
+                        .contextMenu { TaskContextMenu(task: t) }
                     }
                 }
             }
@@ -590,35 +355,9 @@ struct ListAndDetailView: View {
 
     private var headerBar: some View {
         LPWorkspaceHeader(title: pageTitle, subtitle: pageSubtitle) {
-            if isTodayScope {
-                LPSegmented(
-                    selection: $todayLayout,
-                    options: [
-                        LPSegmentedOption("unified", "统一时间流", systemImage: "clock"),
-                        LPSegmentedOption("grouped", "分组视图", systemImage: "rectangle.grid.1x2"),
-                    ],
-                    fill: false
-                )
-            } else if let l = activeList, l.kind == "task" {
-                LPSegmented(
-                    selection: Binding(
-                        get: { store.activeModule },
-                        set: { m in
-                            store.activeModule = m
-                            Task { await store.updateList(l.id, patch: ["view_mode": m.rawValue]) }
-                        }
-                    ),
-                    options: [
-                        LPSegmentedOption(.list, "列表", systemImage: "list.bullet"),
-                        LPSegmentedOption(.kanban, "看板", systemImage: "rectangle.split.3x1"),
-                    ],
-                    fill: false
-                )
-            }
-        } trailing: {
             LPSearchField(
                 text: $store.searchText,
-                placeholder: isTrashScope ? "搜索垃圾桶…" : (isTodayScope ? "搜索日程与任务…" : "搜索任务…"),
+                placeholder: isTrashScope ? "搜索垃圾桶…" : (isTodayScope ? "搜索今日待办…" : "搜索任务…"),
                 width: 176
             )
 
@@ -662,7 +401,7 @@ struct ListAndDetailView: View {
                 .buttonStyle(.plain)
                 .fixedSize()
 
-                if !isTodayScope && !isDoneScope {
+                if !isDoneScope {
                     LPActionButton(title: "新建", symbol: "plus", kind: .primary, size: .compact) {
                         if !quickText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             submitQuickAdd()
@@ -670,12 +409,12 @@ struct ListAndDetailView: View {
                             let lid = activeList?.id
                             let defaultDue: String? = {
                                 switch store.scope {
+                                case .today: return quickTaskHasTodayDate ? DateHelper.todayKey() : nil
                                 case .next7: return DateHelper.todayKey()
                                 case .tomorrow: return DateHelper.offsetKey(1)
                                 default: return nil
                                 }
                             }()
-                            store.selectedEventId = nil
                             Task {
                                 await store.createAndSelectTask(title: "新任务", listId: lid, dueDate: defaultDue)
                             }
@@ -695,67 +434,41 @@ struct ListAndDetailView: View {
         }
     }
 
-    // MARK: - Tactile Quick-Add Bar (Supports Instant Task or Today Schedule Creation)
+    // MARK: - Tactile Quick-Add Bar
 
     private var quickAddBar: some View {
         let shape = RoundedRectangle(cornerRadius: LPTheme.Radius.control, style: .continuous)
         return HStack(spacing: LPTheme.Space.s) {
-            if isTodayScope {
-                Button {
-                    withAnimation(LPTheme.Motion.snappy) {
-                        quickAddKind = quickAddKind == "task" ? "event" : "task"
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: quickAddKind == "event" ? "calendar" : "checkmark.circle")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text(quickAddKind == "event" ? "日程" : "待办")
-                            .font(LPTheme.Typography.micro)
-                    }
-                    .foregroundStyle(quickAddKind == "event" ? LPTheme.info : ambient.accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        (quickAddKind == "event" ? LPTheme.info : ambient.accent).opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: LPTheme.Radius.xs, style: .continuous)
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("点击切换快速新建「待办任务」或「今日日程」")
-
-                if quickAddKind == "task" {
-                    Button {
-                        withAnimation(LPTheme.Motion.snappy) {
-                            quickTaskHasTodayDate.toggle()
-                        }
-                    } label: {
-                        Text(quickTaskHasTodayDate ? "今日 24:00前" : "无截止日期")
-                            .font(LPTheme.Typography.micro)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: LPTheme.Radius.xs, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("点击切换默认截止模式：今日 24:00 前截止或无截止日期")
-                }
-            } else {
-                Image(systemName: "plus")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(quickFocused ? ambient.accent : .secondary)
-                    .frame(width: 17)
-            }
+            Image(systemName: "plus")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(quickFocused ? ambient.accent : .secondary)
+                .frame(width: 17)
 
             TextField(
-                isTodayScope && quickAddKind == "event"
-                    ? "添加今日日程…"
-                    : "添加任务…",
+                isTodayScope ? "添加今日任务…" : "添加任务…",
                 text: $quickText
             )
             .textFieldStyle(.plain)
             .font(LPTheme.Typography.body)
             .focused($quickFocused)
             .onSubmit(submitQuickAdd)
+
+            if isTodayScope {
+                Button {
+                    withAnimation(LPTheme.Motion.snappy) {
+                        quickTaskHasTodayDate.toggle()
+                    }
+                } label: {
+                    Text(quickTaskHasTodayDate ? "今日 24:00前" : "无截止日期")
+                        .font(LPTheme.Typography.micro)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: LPTheme.Radius.xs, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("点击切换默认截止模式：今日 24:00 前截止或无截止日期")
+            }
 
             if !quickText.trimmingCharacters(in: .whitespaces).isEmpty {
                 Button(action: submitQuickAdd) {
@@ -826,7 +539,6 @@ struct ListAndDetailView: View {
                     isSelected: store.selectedTaskId == t.id,
                     showDivider: idx < items.count - 1
                 ) {
-                    store.selectedEventId = nil
                     if store.selectedTaskId == t.id && store.showInspector {
                         store.selectedTaskId = nil
                     } else {
@@ -861,22 +573,6 @@ struct ListAndDetailView: View {
         guard !txt.isEmpty else { return }
         quickText = ""
 
-        if isTodayScope && quickAddKind == "event" {
-            let parsed = Self.parseQuickTodayEvent(txt)
-            let calId = calendars.first?.id ?? "cal_default"
-            Task {
-                await store.createCalendarEvent(
-                    title: parsed.title,
-                    calendarId: calId,
-                    startAt: parsed.startAt,
-                    endAt: parsed.endAt,
-                    isAllDay: parsed.isAllDay
-                )
-            }
-            quickFocused = true
-            return
-        }
-
         let listId: String? = {
             if case .list(let lid) = store.scope { return lid }
             return nil
@@ -892,203 +588,9 @@ struct ListAndDetailView: View {
         Task { await store.quickAddTask(txt, listId: listId, defaultDue: defaultDue) }
         quickFocused = true
     }
-
-    private static func parseQuickTodayEvent(_ raw: String) -> (title: String, startAt: String, endAt: String, isAllDay: Bool) {
-        let today = DateHelper.todayKey()
-        let parts = raw.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-        if let first = parts.first {
-            let token = String(first).replacingOccurrences(of: "：", with: ":").replacingOccurrences(of: "—", with: "-").replacingOccurrences(of: "–", with: "-")
-            let rangeParts = token.split(separator: "-")
-            if rangeParts.count == 2,
-               let (sh, sm) = parseHm(String(rangeParts[0])),
-               let (eh, em) = parseHm(String(rangeParts[1])),
-               parts.count == 2 {
-                let sStr = String(format: "%@T%02d:%02d:00", today, sh, sm)
-                let endDay = (eh < sh || (eh == sh && em < sm)) ? DateHelper.offsetKey(1) : today
-                let eStr = String(format: "%@T%02d:%02d:00", endDay, eh, em)
-                return (String(parts[1]).trimmingCharacters(in: .whitespaces), sStr, eStr, false)
-            } else if rangeParts.count == 1,
-                      let (sh, sm) = parseHm(token),
-                      parts.count == 2 {
-                let sStr = String(format: "%@T%02d:%02d:00", today, sh, sm)
-                let endHour = (sh + 1) % 24
-                let endDay = (sh + 1 >= 24) ? DateHelper.offsetKey(1) : today
-                let eStr = String(format: "%@T%02d:%02d:00", endDay, endHour, sm)
-                return (String(parts[1]).trimmingCharacters(in: .whitespaces), sStr, eStr, false)
-            }
-        }
-        let nextH = max(8, min(22, Calendar.current.component(.hour, from: Date()) + 1))
-        let sStr = String(format: "%@T%02d:00:00", today, nextH)
-        let eStr = String(format: "%@T%02d:00:00", today, min(23, nextH + 1))
-        return (raw, sStr, eStr, false)
-    }
-
-    private static func parseHm(_ s: String) -> (Int, Int)? {
-        let segs = s.split(separator: ":")
-        guard segs.count == 2,
-              let h = Int(segs[0]), (0...23).contains(h),
-              let m = Int(segs[1]), (0...59).contains(m) else { return nil }
-        return (h, m)
-    }
 }
 
-// MARK: - Today Unified Schedule Row (No Checkbox — Distinct Calendar Schedule Block)
-
-struct TodayScheduleRow: View {
-    @EnvironmentObject var store: AppStore
-    @LPAmbient private var ambient
-    let event: CalendarEventItem
-    let calendars: [CalendarBookItem]
-    let liveState: EventLiveState
-    let isSelected: Bool
-    let onSelect: () -> Void
-
-    @State private var hovering = false
-
-    private var calendarBook: CalendarBookItem? {
-        calendars.first(where: { $0.id == event.calendar_id })
-    }
-
-    private var calColor: Color {
-        if let c = calendarBook?.color { return Color(hexString: c) }
-        return LPTheme.info
-    }
-
-    private var isOngoing: Bool { liveState == .ongoing }
-    private var isPast: Bool { liveState == .past }
-
-    private var subtitleLine: String {
-        let loc = event.location.trimmingCharacters(in: .whitespacesAndNewlines)
-        let note = event.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let validNote = (note == event.title) ? "" : note
-        if !loc.isEmpty && !validNote.isEmpty { return "\(loc) · \(validNote)" }
-        if !loc.isEmpty { return loc }
-        return validNote
-    }
-
-    private var bgFill: Color {
-        if isSelected { return calColor.opacity(0.14) }
-        if isOngoing { return calColor.opacity(0.08) }
-        if hovering { return LPTheme.Surface.hover }
-        return ambient.surface(.raised)
-    }
-
-    private var borderStroke: Color {
-        if isSelected { return calColor.opacity(0.45) }
-        if isOngoing { return calColor.opacity(0.28) }
-        return ambient.hairline
-    }
-
-    var body: some View {
-        let sub = subtitleLine
-        HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(calColor)
-                .frame(width: 4, height: sub.isEmpty ? 22 : 34)
-
-            Text(CalendarEventHelper.timeRangeText(event))
-                .font(.system(size: 12.5, weight: isOngoing ? .semibold : .medium, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(isOngoing ? calColor : (isPast ? Color.secondary.opacity(0.65) : Color.secondary))
-                .frame(minWidth: 112, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(event.title)
-                        .font(.system(size: 14, weight: isOngoing || isSelected ? .semibold : .medium))
-                        .foregroundStyle(isPast ? .secondary : .primary)
-                        .lineLimit(1)
-
-                    if isOngoing {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(calColor)
-                                .frame(width: 5.5, height: 5.5)
-                            Text("进行中")
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundStyle(calColor)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(calColor.opacity(0.14), in: Capsule())
-                    }
-                }
-
-                if !sub.isEmpty {
-                    Text(sub)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 10)
-
-            HStack(spacing: 8) {
-                if let rep = event.repeatRule {
-                    HStack(spacing: 3) {
-                        Image(systemName: "repeat")
-                            .font(.system(size: 10.5))
-                        if let u = rep.until, u.count >= 10 {
-                            Text("至 \(String(u.prefix(10)))")
-                                .font(LPTheme.Typography.micro)
-                                .monospacedDigit()
-                        }
-                    }
-                    .foregroundStyle(.tertiary)
-                }
-
-                HStack(spacing: 4) {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 10))
-                    Text(calendarBook?.name ?? "日程")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(isOngoing ? calColor : .secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(calColor.opacity(0.10), in: Capsule())
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, sub.isEmpty ? 9 : 8)
-        .frame(minHeight: 44)
-        .background(
-            RoundedRectangle(cornerRadius: LPTheme.Radius.control, style: .continuous)
-                .fill(bgFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: LPTheme.Radius.control, style: .continuous)
-                .strokeBorder(borderStroke, lineWidth: isSelected ? 1.0 : ambient.hairlineWidth)
-        )
-        .opacity(isPast && !isSelected && !hovering ? 0.68 : 1.0)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
-        .onHover { hovering = $0 }
-        .contextMenu {
-            Button("查看 / 编辑日程详情") {
-                store.selectedTaskId = nil
-                store.selectedEventId = event.id
-                store.showInspector = true
-            }
-            Button("在日历视图中打开") {
-                store.selectedTaskId = nil
-                store.selectedEventId = event.id
-                store.showInspector = true
-                store.sidebarSelection = .tool(.calendar)
-            }
-            Divider()
-            Button("删除日程", role: .destructive) {
-                let eid = event.id
-                Task { await store.deleteCalendarEvent(eid) }
-            }
-        }
-    }
-}
-
-// MARK: - Today Unified Stream Task Row (Aligned Left Time Rail + Checkable Checkbox + Expired / No-Deadline Badges)
+// MARK: - Today Task Row (Aligned Left Time Rail + Checkable Checkbox + Expired / No-Deadline Badges)
 
 struct TodayStreamTaskRow: View {
     @EnvironmentObject var store: AppStore
@@ -1201,17 +703,6 @@ struct TodayStreamTaskRow: View {
                             .lineLimit(1)
                     }
                 }
-
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle")
-                        .font(.system(size: 10))
-                    Text("待办")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(store.accentColor)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(store.accentColor.opacity(0.10), in: Capsule())
             }
         }
         .padding(.horizontal, 12)
@@ -1447,7 +938,7 @@ struct TaskContextMenu: View {
         }
         Menu("所属清单") {
             Button("无清单（仅在全部任务）") {
-                Task { await store.updateTask(task.id, patch: ["list_id": NSNull()]) }
+                Task { await store.updateTask(task.id, patch: ["list_id": NSNull(), "section_id": NSNull()]) }
             }
             .disabled(task.list_id == nil)
 
@@ -1455,7 +946,7 @@ struct TaskContextMenu: View {
             if !customLists.isEmpty {
                 Divider()
                 ForEach(customLists) { l in
-                    Button(l.name) { Task { await store.updateTask(task.id, patch: ["list_id": l.id]) } }
+                    Button(l.name) { Task { await store.updateTask(task.id, patch: ["list_id": l.id, "section_id": NSNull()]) } }
                         .disabled(l.id == task.list_id)
                 }
             }
@@ -1525,7 +1016,7 @@ private struct TaskInspectorContent: View {
             HStack(spacing: 6) {
                 Menu {
                     Button {
-                        Task { await store.updateTask(task.id, patch: ["list_id": NSNull()]) }
+                        Task { await store.updateTask(task.id, patch: ["list_id": NSNull(), "section_id": NSNull()]) }
                     } label: {
                         if task.list_id == nil {
                             Label("无清单（全部任务）", systemImage: "checkmark")
@@ -1537,7 +1028,7 @@ private struct TaskInspectorContent: View {
                         Divider()
                         ForEach(customLists) { l in
                             Button {
-                                Task { await store.updateTask(task.id, patch: ["list_id": l.id]) }
+                                Task { await store.updateTask(task.id, patch: ["list_id": l.id, "section_id": NSNull()]) }
                             } label: {
                                 if l.id == task.list_id {
                                     Label(l.name, systemImage: "checkmark")

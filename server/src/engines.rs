@@ -310,18 +310,6 @@ pub fn compute_overview_stats(conn: &Connection, user_id: &str) -> Value {
             |r| r.get(0),
         )
         .unwrap_or(0);
-    let total_lists: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM lists WHERE user_id=?1 AND kind='task' AND is_archived=0",
-            params![user_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(1);
-
-    let score = done_tasks * 50 + calendar_events * 20;
-    let level = score / 500 + 1;
-    let titles = ["启程新手", "条理清晰", "时间规划师", "执行先锋", "拉普拉斯智者", "效率大师"];
-    let level_title = titles[((level - 1) as usize).min(titles.len() - 1)];
 
     let done_dates: Vec<String> = conn
         .prepare("SELECT completed_at FROM tasks WHERE user_id=?1 AND status='done' AND completed_at IS NOT NULL")
@@ -373,9 +361,6 @@ pub fn compute_overview_stats(conn: &Connection, user_id: &str) -> Value {
     let completion_rate = if total_tasks > 0 { ((done_tasks as f64 / total_tasks as f64) * 100.0).round() as i64 } else { 0 };
 
     json!({
-        "achievementScore": score,
-        "level": level,
-        "levelTitle": level_title,
         "totalTasks": total_tasks,
         "doneTasks": done_tasks,
         "todoTasks": todo_tasks,
@@ -384,15 +369,7 @@ pub fn compute_overview_stats(conn: &Connection, user_id: &str) -> Value {
         "calendarEvents": calendar_events,
         "completionRate": completion_rate,
         "dailyTrend": daily_trend,
-        "byList": by_list,
-        "medals": [
-            {"id":"m1","icon":"leaf.fill","name":"初见雏形","desc":"完成首个待办任务","unlocked": done_tasks >= 1},
-            {"id":"m2","icon":"calendar.badge.checkmark","name":"井井有条","desc":"规划首个日历日程","unlocked": calendar_events >= 1},
-            {"id":"m3","icon":"folder.fill","name":"分类达人","desc":"建立 3 个以上任务清单","unlocked": total_lists >= 3},
-            {"id":"m4","icon":"checkmark.seal.fill","name":"稳步推进","desc":"累计完成 10 项任务","unlocked": done_tasks >= 10},
-            {"id":"m5","icon":"diamond.fill","name":"百炼成钢","desc":"累计完成 50 项任务","unlocked": done_tasks >= 50},
-            {"id":"m6","icon":"bolt.fill","name":"效率大师","desc":"累计完成 200 项任务","unlocked": done_tasks >= 200}
-        ]
+        "byList": by_list
     })
 }
 
@@ -400,7 +377,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
     vec![
         json!({
             "name": "get_workspace_overview",
-            "description": "获取 LaPlace List 当前完整工作区概览：今日日期、所有清单与看板分组、日历本、标签、自定义过滤器、待办/逾期/回收站/日程数量统计、倒数日与桌面便签。",
+            "description": "获取 LaPlace List 当前完整工作区概览：今日日期、所有清单与看板分组、日历本、标签、待办/逾期/回收站/日程数量统计、倒数日与桌面便签。",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -519,28 +496,16 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "manage_tags_and_filters",
-            "description": "管理标签（tags）与自定义过滤器（filters）：创建、重命名/改色、删除标签或过滤规则。",
+            "name": "manage_tags",
+            "description": "管理标签（tags）：创建、重命名/改色、删除标签。",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
                 "properties": {
-                    "action": {"type": "string", "enum": ["create_tag", "update_tag", "delete_tag", "create_filter", "delete_filter"]},
-                    "id": {"type": "string", "description": "update/delete 时传入 tag_id 或 filter_id"},
+                    "action": {"type": "string", "enum": ["create_tag", "update_tag", "delete_tag"]},
+                    "id": {"type": "string", "description": "update_tag / delete_tag 时传入 tag_id"},
                     "name": {"type": "string"},
-                    "color": {"type": "string"},
-                    "logic": {"type": "string", "enum": ["AND", "OR"]},
-                    "conditions": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "field": {"type": "string", "enum": ["priority", "tag", "list_id", "status"]},
-                                "op": {"type": "string", "enum": ["eq", "gte"]},
-                                "value": {}
-                            }
-                        }
-                    }
+                    "color": {"type": "string"}
                 }
             }
         }),
@@ -657,7 +622,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "manage_backup",
-            "description": "跨服务端数据迁移与全量备份导出/导入：export_snapshot 可导出当前服务端完整工作区快照 JSON（包含清单、分组、待办、标签、过滤器、四象限、日历本、日程、第三方节假日订阅、倒数日、桌面便签与偏好设置，不含密钥）；import_snapshot 可将备份快照原子导入目标服务端，支持 merge（智能合并，保留现有并去重）和 replace（完全覆盖，仅保留访问密钥）。",
+            "description": "跨服务端数据迁移与全量备份导出/导入：export_snapshot 可导出当前服务端完整工作区快照 JSON（包含清单、分组、待办、标签、四象限、日历本、日程、第三方节假日订阅、倒数日、桌面便签与偏好设置，不含密钥）；import_snapshot 可将备份快照原子导入目标服务端，支持 merge（智能合并，保留现有并去重）和 replace（完全覆盖，仅保留访问密钥）。",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -683,7 +648,7 @@ pub fn handle_mcp_rpc(db: &Db, ws: &WsHub, user_id: &str, rpc: &Value) -> Value 
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "laplace-list-mcp", "version": "2.0.0"},
-                "instructions": "LaPlace List 官方服务端 MCP 接口，提供对当前账户待办事项、清单、看板分组、标签、过滤器、回收站、独立日历日程、倒数日与桌面便签的完整隔离读写控制。"
+                "instructions": "LaPlace List 官方服务端 MCP 接口，提供对当前账户待办事项、清单、看板分组、标签、回收站、独立日历日程、倒数日与桌面便签的完整隔离读写控制。"
             }
         });
     }
@@ -813,15 +778,6 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
                         .flatten()
                         .collect();
 
-                    let filters: Vec<Value> = tx
-                        .prepare("SELECT id, name, rules_json FROM filters WHERE user_id=?1 ORDER BY sort_order ASC")?
-                        .query_map(params![user_id], |r| {
-                            let rules: Value = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or(json!({}));
-                            Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "rules": rules}))
-                        })?
-                        .flatten()
-                        .collect();
-
                     let todo_count: i64 = tx
                         .query_row(
                             "SELECT COUNT(*) FROM tasks WHERE user_id=?1 AND kind='task' AND status='todo'",
@@ -914,7 +870,6 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
                         calendars,
                         cal_subs,
                         tags,
-                        filters,
                         countdowns,
                         sticky_notes,
                         prefs,
@@ -932,7 +887,6 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
                 calendars,
                 cal_subs,
                 tags,
-                filters,
                 countdowns,
                 sticky_notes,
                 prefs,
@@ -949,7 +903,6 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
                 "calendars": calendars,
                 "calendarSubscriptions": cal_subs,
                 "tags": tags,
-                "filters": filters,
                 "countdowns": countdowns,
                 "stickyNotes": sticky_notes
             }))
@@ -1628,7 +1581,7 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
             }
         }
 
-        "manage_tags_and_filters" => {
+        "manage_tags" => {
             let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
             match action {
                 "create_tag" => {
@@ -1769,37 +1722,7 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
                     ws.broadcast(user_id, "tag", "delete", Some(id), seq);
                     Ok(json!({"ok": true, "syncSeq": seq, "summary": "已删除标签"}))
                 }
-                "create_filter" => {
-                    let fname = args.get("name").and_then(|v| v.as_str()).ok_or("缺少过滤器名称")?;
-                    let color = args.get("color").and_then(|v| v.as_str()).unwrap_or("#3B82F6");
-                    let logic = args.get("logic").and_then(|v| v.as_str()).unwrap_or("AND");
-                    let conds = args.get("conditions").cloned().unwrap_or(json!([]));
-                    let rules = json!({"logic": logic, "conditions": conds});
-                    let fid = gen_id("flt");
-                    let ((), seq) = db
-                        .mutate(|tx| {
-                            tx.execute(
-                                "INSERT INTO filters (id, user_id, name, icon, color, rules_json, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, 'line.3.horizontal.decrease', ?4, ?5, 99, ?6, ?7)",
-                                params![fid, user_id, fname, color, rules.to_string(), ts, ts],
-                            )?;
-                            Ok(())
-                        })
-                        .map_err(|e| e.message())?;
-                    ws.broadcast(user_id, "filter", "create", Some(&fid), seq);
-                    Ok(json!({"ok": true, "syncSeq": seq, "summary": format!("已创建自定义过滤器「{}」", fname), "filter_id": fid}))
-                }
-                "delete_filter" => {
-                    let fid = args.get("id").and_then(|v| v.as_str()).ok_or("缺少过滤器 id")?;
-                    let ((), seq) = db
-                        .mutate(|tx| {
-                            tx.execute("DELETE FROM filters WHERE id=?1 AND user_id=?2", params![fid, user_id])?;
-                            Ok(())
-                        })
-                        .map_err(|e| e.message())?;
-                    ws.broadcast(user_id, "filter", "delete", Some(fid), seq);
-                    Ok(json!({"ok": true, "syncSeq": seq, "summary": "已删除过滤器"}))
-                }
-                _ => Err(format!("未知的标签/过滤器操作: {}", action)),
+                _ => Err(format!("未知的标签操作: {}", action)),
             }
         }
 
@@ -2543,7 +2466,7 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
                     if let Some(obj) = stats.as_object_mut() {
                         obj.insert("ok".into(), json!(true));
                         obj.insert("syncSeq".into(), json!(seq));
-                        obj.insert("summary".into(), json!("已读取效率统计与成就概览"));
+                        obj.insert("summary".into(), json!("已读取效率统计概览"));
                     }
                     Ok(stats)
                 }
@@ -2640,5 +2563,67 @@ fn execute_mcp_tool(db: &Db, ws: &WsHub, user_id: &str, name: &str, args: &Value
         }
 
         _ => Err(format!("Unknown MCP tool: {}", name)),
+    }
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+    use crate::db::ADMIN_USER_ID;
+
+    #[test]
+    fn stats_overview_excludes_gamification_fields() {
+        let db = Db::open_memory().unwrap();
+        db.seed_initial_data();
+        let (stats, _) = db.read(|tx| Ok(compute_overview_stats(tx, ADMIN_USER_ID))).unwrap();
+        let obj = stats.as_object().expect("stats must be a JSON object");
+
+        for removed_key in ["achievementScore", "level", "levelTitle", "medals"] {
+            assert!(
+                !obj.contains_key(removed_key),
+                "unexpected gamification key `{}` in stats overview",
+                removed_key
+            );
+        }
+        for expected_key in [
+            "totalTasks",
+            "doneTasks",
+            "todoTasks",
+            "overdueTasks",
+            "wontdoTasks",
+            "calendarEvents",
+            "completionRate",
+            "dailyTrend",
+            "byList",
+        ] {
+            assert!(
+                obj.contains_key(expected_key),
+                "missing expected stats key `{}`",
+                expected_key
+            );
+        }
+
+        let ws = WsHub::new();
+        let rpc = handle_mcp_rpc(
+            &db,
+            &ws,
+            ADMIN_USER_ID,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "manage_sticky_and_stats",
+                    "arguments": { "action": "get_stats" }
+                }
+            }),
+        );
+        assert_eq!(rpc["result"]["isError"], false);
+        let text = rpc["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("已读取效率统计概览"));
+        assert!(!text.contains("成就"));
+        assert!(!text.contains("achievementScore"));
+        assert!(!text.contains("levelTitle"));
+        assert!(!text.contains("medals"));
     }
 }

@@ -11,14 +11,10 @@ struct StatsView: View {
     @State private var loading: Bool = false
     @State private var failed: Bool = false
 
-    /// Score per level as computed by the server.
-    private let pointsPerLevel = 500
-
     var body: some View {
         VStack(spacing: 0) {
             LPWorkspaceHeader(
                 title: "统计",
-                subtitle: stats.map { "等级 \($0.level) · \($0.levelTitle)" } ?? "",
                 useLargeTitle: false
             ) {
                 LPIconButton(symbol: "arrow.clockwise", help: "刷新数据", action: load)
@@ -30,12 +26,8 @@ struct StatsView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: LPTheme.Space.l) {
                             metricsRow(s)
-                            levelCard(s)
                             trendCard(s)
-                            HStack(alignment: .top, spacing: LPTheme.Space.l) {
-                                byListCard(s)
-                                medalsCard(s)
-                            }
+                            byListCard(s)
                             activityCard
                         }
                         .padding(LPListTheme.pagePadding)
@@ -101,32 +93,6 @@ struct StatsView: View {
         }
     }
 
-    // MARK: - Level Progress
-
-    private func levelCard(_ s: StatsOverview) -> some View {
-        let remainder = s.achievementScore % pointsPerLevel
-        let progress = Double(remainder) / Double(pointsPerLevel)
-
-        return LPSoftCard(padding: LPTheme.Space.l) {
-            HStack(spacing: LPTheme.Space.l) {
-                LPIconTile("trophy.fill", tint: LPTheme.warning, size: 36, circular: true)
-
-                VStack(alignment: .leading, spacing: LPTheme.Space.s) {
-                    HStack {
-                        Text("等级 \(s.level) · \(s.levelTitle)")
-                            .font(LPTheme.Typography.calloutEmphasis)
-                        Spacer()
-                        Text("\(s.achievementScore) 分")
-                            .font(LPTheme.Typography.numeric(12.5, weight: .semibold))
-                            .foregroundStyle(ambient.accent)
-                    }
-
-                    LPProgressCapsule(progress: progress, height: 6)
-                }
-            }
-        }
-    }
-
     // MARK: - 7-Day Trend Chart
 
     private func trendCard(_ s: StatsOverview) -> some View {
@@ -166,7 +132,7 @@ struct StatsView: View {
         }
     }
 
-    // MARK: - List Distribution & Medals
+    // MARK: - List Distribution
 
     private func byListCard(_ s: StatsOverview) -> some View {
         let items = Array(s.byList.filter { $0.count > 0 }.prefix(8))
@@ -204,41 +170,6 @@ struct StatsView: View {
                         }
                     }
                     .frame(height: max(132, CGFloat(items.count) * 30))
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func medalsCard(_ s: StatsOverview) -> some View {
-        LPSoftCard(padding: LPTheme.Space.l) {
-            VStack(alignment: .leading, spacing: LPTheme.Space.m) {
-                LPSectionHeader("成就勋章", systemImage: "rosette") {
-                    Text("\(s.medals.filter(\.unlocked).count)/\(s.medals.count)")
-                        .font(LPTheme.Typography.numeric(12.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LPTheme.Space.m), count: 3), spacing: LPTheme.Space.l) {
-                    ForEach(s.medals) { m in
-                        let sym = LPListTheme.isSFSymbolName(m.icon) ? m.icon : Self.medalSymbol(m.id)
-                        VStack(spacing: LPTheme.Space.xs + 2) {
-                            LPIconTile(
-                                sym,
-                                tint: m.unlocked ? ambient.accent : .secondary,
-                                size: 42,
-                                circular: true
-                            )
-                            .opacity(m.unlocked ? 1 : 0.45)
-
-                            Text(m.name)
-                                .font(LPTheme.Typography.caption)
-                                .foregroundStyle(m.unlocked ? .primary : .secondary)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .help(m.desc)
-                    }
                 }
             }
         }
@@ -293,18 +224,6 @@ struct StatsView: View {
     }
 
     // MARK: - Helpers
-
-    static func medalSymbol(_ id: String) -> String {
-        switch id {
-        case "m1": return "leaf.fill"
-        case "m2": return "timer"
-        case "m3": return "flame.fill"
-        case "m4": return "book.fill"
-        case "m5": return "diamond.fill"
-        case "m6": return "bolt.fill"
-        default:   return "rosette"
-        }
-    }
 
     static func activitySymbol(_ act: ActivityItem) -> String {
         switch act.action {

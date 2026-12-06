@@ -7,9 +7,9 @@ struct KanbanView: View {
 
     @State private var addingColKey: String?
     @State private var newCardTitle: String = ""
-    @State private var showNewSection = false
-    @State private var newSecName: String = ""
-    @State private var selectedBoardListId: String = ""
+    @State private var editingList: TaskListItem?
+    @State private var deletingList: TaskListItem?
+    @State private var dropTargetColKey: String?
     @FocusState private var addFieldFocused: Bool
 
     private let columnWidth: CGFloat = 290
@@ -18,119 +18,70 @@ struct KanbanView: View {
         (store.data?.lists ?? []).filter { $0.kind == "task" }
     }
 
-    private var isScopedList: Bool {
-        if case .list = store.scope { return true }
-        return false
+    private var validListIds: Set<String> {
+        Set(taskLists.map(\.id))
     }
 
-    private var activeList: TaskListItem? {
-        if case .list(let id) = store.scope { return taskLists.first(where: { $0.id == id }) }
-        if selectedBoardListId == "__unassigned__" { return nil }
-        if !selectedBoardListId.isEmpty, let picked = taskLists.first(where: { $0.id == selectedBoardListId }) {
-            return picked
+    private var allTasks: [TaskItem] {
+        (store.data?.tasks ?? []).filter { $0.kind == "task" && $0.parent_id == nil }
+    }
+
+    private var unassignedTasks: [TaskItem] {
+        let validIds = validListIds
+        return allTasks.filter { t in
+            guard let lid = t.list_id, !lid.isEmpty else { return true }
+            return !validIds.contains(lid)
         }
-        return taskLists.first(where: { $0.view_mode == "kanban" })
-            ?? taskLists.first
     }
 
-    private var activeListId: String? {
-        activeList?.id
+    private var headerSubtitle: String {
+        "\(taskLists.count) 个清单 · \(allTasks.count) 项任务"
     }
 
-    private var sections: [SectionItem] {
-        (store.data?.sections ?? []).filter { $0.list_id == activeListId }
-    }
-
-    private var tasks: [TaskItem] {
-        (store.data?.tasks ?? []).filter { $0.kind == "task" && $0.list_id == activeListId }
+    private func orderedTasks(for listId: String?) -> [TaskItem] {
+        let matching: [TaskItem]
+        if let listId {
+            matching = allTasks.filter { $0.list_id == listId }
+        } else {
+            matching = unassignedTasks
+        }
+        let openPinned = matching.filter { $0.status == "todo" && $0.is_pinned }
+        let openRegular = matching.filter { $0.status == "todo" && !$0.is_pinned }
+        let closed = matching.filter { $0.status != "todo" }
+        return openPinned + openRegular + closed
     }
 
     var body: some View {
+        let lists = taskLists
+        let unassigned = unassignedTasks
+
         VStack(spacing: 0) {
             LPWorkspaceHeader(
-                title: activeList?.name ?? "看板",
-                subtitle: "\(tasks.filter { $0.status == "todo" }.count) 项进行中"
+                title: "看板",
+                subtitle: headerSubtitle
             ) {
-                LPSegmented(
-                    selection: Binding(
-                        get: { store.activeModule },
-                        set: { m in
-                            store.activeModule = m
-                            if let l = activeList {
-                                Task { await store.updateList(l.id, patch: ["view_mode": m.rawValue]) }
-                            }
-                        }
-                    ),
-                    options: [
-                        LPSegmentedOption(.list, "列表", systemImage: "list.bullet"),
-                        LPSegmentedOption(.kanban, "看板", systemImage: "rectangle.split.3x1"),
-                    ],
-                    fill: false
-                )
-            } trailing: {
-                if !isScopedList && !taskLists.isEmpty {
-                    Menu {
-                        Button {
-                            selectedBoardListId = "__unassigned__"
-                        } label: {
-                            if activeListId == nil {
-                                Label("全部任务（未归属清单）", systemImage: "checkmark")
-                            } else {
-                                Text("全部任务（未归属清单）")
-                            }
-                        }
-                        Divider()
-                        ForEach(taskLists) { l in
-                            Button {
-                                selectedBoardListId = l.id
-                            } label: {
-                                if l.id == activeListId {
-                                    Label(l.name, systemImage: "checkmark")
-                                } else {
-                                    Text(l.name)
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(activeList.map { LPListTheme.listColor($0) } ?? ambient.accent)
-                                .frame(width: 7, height: 7)
-                            Text(activeList?.name ?? "全部任务")
-                                .font(LPTheme.Typography.captionEmphasis)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: LPTheme.Radius.chip, style: .continuous)
-                                .fill(ambient.surface(.inset))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LPTheme.Radius.chip, style: .continuous)
-                                .strokeBorder(ambient.hairline, lineWidth: ambient.hairlineWidth)
-                        )
-                    }
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                }
-
-                LPActionButton(title: "新建分组", symbol: "plus", kind: .primary, size: .compact) {
-                    showNewSection = true
+                LPActionButton(title: "新建清单", symbol: "plus", kind: .primary, size: .compact) {
+                    store.showNewListSheet = true
                 }
             }
 
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: LPTheme.Space.l) {
-                    ForEach(sections) { sec in
-                        column(id: sec.id, title: sec.name)
+                    ForEach(lists) { list in
+                        column(
+                            list: list,
+                            title: list.name,
+                            dotColor: LPListTheme.listColor(list),
+                            colTasks: orderedTasks(for: list.id)
+                        )
                     }
-                    if tasks.contains(where: { $0.section_id == nil }) || sections.isEmpty {
-                        column(id: nil, title: "未分组")
+                    if lists.isEmpty || !unassigned.isEmpty {
+                        column(
+                            list: nil,
+                            title: "未归属",
+                            dotColor: nil,
+                            colTasks: orderedTasks(for: nil)
+                        )
                     }
                 }
                 .padding(LPListTheme.pagePadding)
@@ -138,20 +89,40 @@ struct KanbanView: View {
             }
         }
         .lpCanvasBackground()
-        .sheet(isPresented: $showNewSection) {
-            newSectionSheet
+        .sheet(item: $editingList) { l in
+            ListEditorSheet(editing: l)
+                .environmentObject(store)
                 .preferredColorScheme(store.preferredColorScheme)
                 .lpAppearance(eInk: false, oled: store.oledTrueDark, accent: store.accentColor)
                 .tint(store.accentColor)
         }
+        .confirmationDialog(
+            "删除清单“\(deletingList?.name ?? "")”？",
+            isPresented: Binding(get: { deletingList != nil }, set: { if !$0 { deletingList = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let l = deletingList { Task { await store.deleteList(l.id) } }
+                deletingList = nil
+            }
+        } message: {
+            Text("清单中的任务不会被删除，将移入「未归属」列并保留在「全部任务」中。")
+        }
     }
 
-    private func column(id: String?, title: String) -> some View {
-        let colTasks = tasks.filter { id == nil ? $0.section_id == nil : $0.section_id == id }
-        let colKey = id ?? "__none__"
+    private func column(
+        list: TaskListItem?,
+        title: String,
+        dotColor: Color?,
+        colTasks: [TaskItem]
+    ) -> some View {
+        let colKey = list?.id ?? "__unassigned__"
 
         return VStack(alignment: .leading, spacing: LPTheme.Space.m) {
             HStack(alignment: .center, spacing: LPTheme.Space.s) {
+                Circle()
+                    .fill(dotColor ?? Color.secondary.opacity(0.45))
+                    .frame(width: 8, height: 8)
                 Text(title)
                     .font(LPTheme.Typography.calloutEmphasis)
                     .lineLimit(1)
@@ -162,13 +133,14 @@ struct KanbanView: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                 Spacer()
-                if let secId = id {
+                if let list {
                     Menu {
-                        Button("删除分组", role: .destructive) {
-                            Task {
-                                try? await store.api?.sendVoid("/api/v1/sections/\(secId)", method: "DELETE")
-                                await store.refresh()
-                            }
+                        Button("编辑清单…") {
+                            editingList = list
+                        }
+                        Divider()
+                        Button("删除清单", role: .destructive) {
+                            deletingList = list
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -186,7 +158,7 @@ struct KanbanView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: LPTheme.Space.s) {
                     ForEach(colTasks) { t in card(t) }
-                    addRow(colKey: colKey, sectionId: id)
+                    addRow(colKey: colKey, listId: list?.id)
                 }
                 .padding(2)
             }
@@ -195,35 +167,58 @@ struct KanbanView: View {
         .frame(width: columnWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .lpSurface(.inset, radius: LPTheme.Radius.card)
+        .overlay {
+            if dropTargetColKey == colKey {
+                RoundedRectangle(cornerRadius: LPTheme.Radius.card, style: .continuous)
+                    .strokeBorder(ambient.accent.opacity(0.65), lineWidth: 1.5)
+            }
+        }
         .dropDestination(for: String.self) { items, _ in
             guard let taskId = items.first else { return false }
-            let val: Any = id ?? NSNull()
-            Task { await store.updateTask(taskId, patch: ["section_id": val], toast: "已移动卡片") }
+            let targetListId = list?.id
+            let currentListId = store.data?.tasks.first(where: { $0.id == taskId })?.list_id
+            if currentListId == targetListId {
+                return true
+            }
+            moveTask(taskId, toListId: targetListId)
             return true
+        } isTargeted: { targeted in
+            if targeted {
+                dropTargetColKey = colKey
+            } else if dropTargetColKey == colKey {
+                dropTargetColKey = nil
+            }
         }
     }
 
     private func card(_ t: TaskItem) -> some View {
         let due = DateHelper.shortDueLabel(t)
         let done = t.status == "done"
+        let isClosed = t.status != "todo"
         let selected = store.selectedTaskId == t.id
+        let lists = taskLists
 
         return LPSoftCard(radius: LPTheme.Radius.control, padding: LPTheme.Space.m, shadow: LPTheme.Shadow.hairline) {
             HStack(alignment: .top, spacing: LPTheme.Space.s + 1) {
                 PriorityCheckbox(priority: t.priority, status: t.status, size: 16.5) {
-                    Task { await store.updateTask(t.id, patch: ["status": t.status == "done" ? "todo" : "done"]) }
+                    Task { await store.updateTask(t.id, patch: ["status": done ? "todo" : "done"]) }
                 }
                 .padding(.top, 1.5)
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(t.title)
                         .font(LPTheme.Typography.callout)
-                        .strikethrough(done)
-                        .foregroundStyle(done ? .secondary : .primary)
+                        .strikethrough(isClosed)
+                        .foregroundStyle(isClosed ? .secondary : .primary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if !due.text.isEmpty || !t.checklist.isEmpty {
+                    if t.is_pinned || !due.text.isEmpty || !t.checklist.isEmpty {
                         HStack(spacing: LPTheme.Space.s) {
+                            if t.is_pinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(store.accentColor)
+                            }
                             if !due.text.isEmpty {
                                 Text(due.text)
                                     .font(LPTheme.Typography.micro)
@@ -257,19 +252,33 @@ struct KanbanView: View {
             Button(done ? "标记未完成" : "标记完成") {
                 Task { await store.updateTask(t.id, patch: ["status": done ? "todo" : "done"]) }
             }
-            if !sections.isEmpty {
-                Menu("移动到分组") {
-                    ForEach(sections) { sec in
-                        Button(sec.name) {
-                            Task { await store.updateTask(t.id, patch: ["section_id": sec.id]) }
+            if !lists.isEmpty || t.list_id != nil {
+                Menu("移动到…") {
+                    ForEach(lists) { target in
+                        Button {
+                            moveTask(t.id, toListId: target.id)
+                        } label: {
+                            if target.id == t.list_id {
+                                Label(target.name, systemImage: "checkmark")
+                            } else {
+                                Text(target.name)
+                            }
                         }
-                        .disabled(sec.id == t.section_id)
+                        .disabled(target.id == t.list_id)
                     }
-                    Divider()
-                    Button("未分组") {
-                        Task { await store.updateTask(t.id, patch: ["section_id": NSNull()]) }
+                    if !lists.isEmpty {
+                        Divider()
                     }
-                    .disabled(t.section_id == nil)
+                    Button {
+                        moveTask(t.id, toListId: nil)
+                    } label: {
+                        if t.list_id == nil {
+                            Label("未归属", systemImage: "checkmark")
+                        } else {
+                            Text("未归属")
+                        }
+                    }
+                    .disabled(t.list_id == nil)
                 }
             }
             Divider()
@@ -280,7 +289,7 @@ struct KanbanView: View {
     }
 
     @ViewBuilder
-    private func addRow(colKey: String, sectionId: String?) -> some View {
+    private func addRow(colKey: String, listId: String?) -> some View {
         if addingColKey == colKey {
             HStack(spacing: LPTheme.Space.s) {
                 Image(systemName: "plus")
@@ -290,7 +299,7 @@ struct KanbanView: View {
                     .textFieldStyle(.plain)
                     .font(LPTheme.Typography.callout)
                     .focused($addFieldFocused)
-                    .onSubmit { addCard(sectionId: sectionId) }
+                    .onSubmit { addCard(listId: listId) }
                     .onExitCommand { cancelAdd() }
             }
             .padding(.horizontal, LPTheme.Space.m)
@@ -326,56 +335,27 @@ struct KanbanView: View {
         }
     }
 
-    private var newSectionSheet: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: LPTheme.Space.m) {
-                Text("新建看板分组")
-                    .lpTitle2()
-                LPTextField(placeholder: "分组名称", text: $newSecName, symbol: "rectangle.split.3x1", onSubmit: createSection)
-            }
-            .padding(LPTheme.Space.xl)
-
-            Rectangle().fill(ambient.hairline).frame(height: ambient.hairlineWidth)
-
-            HStack(spacing: LPTheme.Space.s) {
-                Spacer()
-                LPActionButton(title: "取消", kind: .secondary, size: .compact) {
-                    newSecName = ""
-                    showNewSection = false
-                }
-                LPActionButton(title: "添加分组", kind: .primary, size: .compact, action: createSection)
-                    .disabled(newSecName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(LPTheme.Space.l)
-        }
-        .frame(width: 370)
-        .lpCanvasBackground()
-    }
-
     private func cancelAdd() {
         newCardTitle = ""
         addingColKey = nil
     }
 
-    private func addCard(sectionId: String?) {
+    private func addCard(listId: String?) {
         let txt = newCardTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !txt.isEmpty else { return }
         newCardTitle = ""
         addingColKey = nil
-        Task { await store.quickAddTask(txt, listId: activeListId, sectionId: sectionId) }
+        Task { await store.quickAddTask(txt, listId: listId) }
     }
 
-    private func createSection() {
-        let clean = newSecName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        newSecName = ""
-        showNewSection = false
-        let listId = activeListId
+    private func moveTask(_ taskId: String, toListId targetListId: String?) {
         Task {
-            var body: [String: Any] = ["name": clean]
-            if let listId { body["list_id"] = listId }
-            try? await store.api?.sendVoid("/api/v1/sections", method: "POST", body: body)
-            await store.refresh()
+            let listVal: Any = targetListId ?? NSNull()
+            await store.updateTask(
+                taskId,
+                patch: ["list_id": listVal, "section_id": NSNull()],
+                toast: "已移动卡片"
+            )
         }
     }
 }

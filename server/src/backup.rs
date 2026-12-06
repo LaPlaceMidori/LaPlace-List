@@ -111,7 +111,7 @@ fn has_valid_backup_shape(b: &Value) -> bool {
         "calendars",
         "calendarSubscriptions",
         "tags",
-        "filters",
+        "filters", // legacy key accepted so older backup files still import cleanly
         "countdowns",
         "stickyNotes",
     ] {
@@ -232,24 +232,6 @@ pub fn export_workspace_snapshot(tx: &Transaction<'_>, user_id: &str, seq: u64) 
                 "completed_at": r.get::<_, Option<String>>(20)?,
                 "created_at": r.get::<_, String>(21)?,
                 "updated_at": r.get::<_, String>(22)?,
-            }))
-        })?
-        .flatten()
-        .collect();
-
-    let filters: Vec<Value> = tx
-        .prepare("SELECT id, name, icon, color, rules_json, sort_order, created_at, updated_at FROM filters WHERE user_id=?1 ORDER BY sort_order ASC, created_at ASC")?
-        .query_map(params![user_id], |r| {
-            let rules: Value = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or(json!({}));
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "name": r.get::<_, String>(1)?,
-                "icon": r.get::<_, Option<String>>(2)?,
-                "color": r.get::<_, Option<String>>(3)?,
-                "rules": rules,
-                "sort_order": r.get::<_, i64>(5)?,
-                "created_at": r.get::<_, String>(6)?,
-                "updated_at": r.get::<_, String>(7)?,
             }))
         })?
         .flatten()
@@ -405,7 +387,6 @@ pub fn export_workspace_snapshot(tx: &Transaction<'_>, user_id: &str, seq: u64) 
             "sections": sections.len(),
             "tags": tags.len(),
             "tasks": tasks.len(),
-            "filters": filters.len(),
             "matrixViews": matrix_views.len(),
             "countdowns": countdowns.len(),
             "stickyNotes": sticky_notes.len(),
@@ -419,7 +400,6 @@ pub fn export_workspace_snapshot(tx: &Transaction<'_>, user_id: &str, seq: u64) 
         "sections": sections,
         "tags": tags,
         "tasks": tasks,
-        "filters": filters,
         "matrixViews": matrix_views,
         "countdowns": countdowns,
         "stickyNotes": sticky_notes,
@@ -473,7 +453,6 @@ pub fn import_workspace_snapshot(
             tx.execute("DELETE FROM sticky_notes WHERE user_id=?1", params![user_id])?;
             tx.execute("DELETE FROM countdowns WHERE user_id=?1", params![user_id])?;
             tx.execute("DELETE FROM matrix_views WHERE user_id=?1", params![user_id])?;
-            tx.execute("DELETE FROM filters WHERE user_id=?1", params![user_id])?;
             tx.execute("DELETE FROM tasks WHERE user_id=?1", params![user_id])?;
             tx.execute("DELETE FROM sections WHERE user_id=?1", params![user_id])?;
             tx.execute("DELETE FROM lists WHERE user_id=?1", params![user_id])?;
@@ -730,31 +709,7 @@ pub fn import_workspace_snapshot(
             }
         }
 
-        // 7. Filters
-        let filters_arr = payload.get("filters").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let mut filters_cnt = 0usize;
-        for f in &filters_arr {
-            let raw_fid = val_opt_str(f, "id").unwrap_or_else(|| gen_id("flt"));
-            let fid = claim_or_remap_id(tx, "filters", &raw_fid, "flt", user_id)?;
-            let name = val_str(f, "name", "未命名过滤");
-            let icon = f.get("icon").and_then(|v| v.as_str()).unwrap_or("line.3.horizontal.decrease");
-            let color = f.get("color").and_then(|v| v.as_str()).unwrap_or("#4772FA");
-            let rules_json = val_json_str(f, &["rules", "rules_json"], "{}");
-            let sort_order = val_i64(f, "sort_order", 0);
-            let ca = val_opt_str(f, "created_at").unwrap_or_else(|| ts.clone());
-            let ua = val_opt_str(f, "updated_at").unwrap_or_else(|| ts.clone());
-            tx.execute(
-                "INSERT INTO filters (id, user_id, name, icon, color, rules_json, sort_order, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT(id) DO UPDATE SET
-                   name=excluded.name, icon=excluded.icon, color=excluded.color, rules_json=excluded.rules_json,
-                   sort_order=excluded.sort_order, updated_at=excluded.updated_at",
-                params![fid, user_id, name, icon, color, rules_json, sort_order, ca, ua],
-            )?;
-            filters_cnt += 1;
-        }
-
-        // 8. Matrix Views
+        // 7. Matrix Views (legacy "filters" key in older backup files is intentionally ignored)
         let matrix_arr = payload
             .get("matrixViews")
             .or_else(|| payload.get("matrix_views"))
@@ -1121,7 +1076,6 @@ pub fn import_workspace_snapshot(
             "sections": sections_cnt,
             "tags": tags_cnt,
             "tasks": tasks_cnt,
-            "filters": filters_cnt,
             "matrixViews": matrix_cnt,
             "countdowns": countdowns_cnt,
             "stickyNotes": sticky_cnt,

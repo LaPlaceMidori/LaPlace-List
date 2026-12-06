@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -112,8 +111,7 @@ private data class AiChatMsg(
 @Composable
 fun AiScreen(
     repo: AppRepository,
-    uiState: AppUiState,
-    onOpenDrawer: () -> Unit
+    uiState: AppUiState
 ) {
     val tokens = LocalLaPlaceTokens.current
     val scope = rememberCoroutineScope()
@@ -236,15 +234,7 @@ fun AiScreen(
         // Single minimalist top bar
         LaPlaceTopBar(
             title = "AI",
-            navigationIcon = {
-                IconButton(onClick = onOpenDrawer) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = "清单",
-                        tint = tokens.textPrimary
-                    )
-                }
-            },
+            statusDotColor = if (uiState.syncState == "online") null else tokens.warning,
             actions = {
                 if (isReady) {
                     IconButton(onClick = { showConfigSheet = true }) {

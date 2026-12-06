@@ -530,4 +530,191 @@ class ScheduleLogicTest {
             )
         }
     }
+
+    @Test
+    fun testChineseLunarSolarTermsAndSubLabelResolution() {
+        // December 2026 / Jan 2027 parity against Chinese astronomical calendar & Xiaomi Calendar reference
+        val dec6 = DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 12, 6))!!
+        assertEquals("廿八", dec6.lunarDayText)
+        assertEquals("十月廿八", dec6.lunarFullMonthDayText)
+        assertEquals("丙午马年", dec6.ganZhiYear)
+        assertNull(dec6.solarTerm)
+        assertNull(dec6.festival)
+        assertEquals("廿八", dec6.cellLabel)
+        assertEquals("廿八", DateHelper.chineseLunarDay(LocalDate.of(2026, 12, 6)))
+
+        val dec7 = DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 12, 7))!!
+        assertEquals("廿九", dec7.lunarDayText)
+        assertEquals("大雪", dec7.solarTerm)
+        assertEquals("大雪", dec7.cellLabel)
+        assertTrue(dec7.isHighlightedLabel)
+
+        assertEquals("三十", DateHelper.chineseLunarDay(LocalDate.of(2026, 12, 8)))
+        assertEquals("十一月", DateHelper.chineseLunarDay(LocalDate.of(2026, 12, 9)))
+
+        val dec13 = DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 12, 13))!!
+        assertEquals("公祭日", dec13.festival)
+        assertEquals("公祭日", dec13.cellLabel)
+
+        val dec22 = DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 12, 22))!!
+        assertEquals("冬至", dec22.solarTerm)
+        assertEquals("冬至", dec22.cellLabel)
+
+        val dec25 = DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 12, 25))!!
+        assertEquals("圣诞节", dec25.festival)
+
+        val jan1 = DateHelper.chineseCalendarDayInfo(LocalDate.of(2027, 1, 1))!!
+        assertEquals("元旦", jan1.festival)
+        assertEquals("元旦", jan1.cellLabel)
+
+        // Traditional lunar festivals + New Year's Eve (29-day 12th month in lunar 2025) + leap month
+        assertEquals("除夕", DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 2, 16))!!.festival)
+        assertEquals("春节", DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 2, 17))!!.festival)
+        assertEquals("端午节", DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 6, 19))!!.festival)
+        assertEquals("中秋节", DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 9, 25))!!.festival)
+        assertEquals("清明", DateHelper.chineseCalendarDayInfo(LocalDate.of(2026, 4, 5))!!.solarTerm)
+
+        val leapSixth = DateHelper.chineseCalendarDayInfo(LocalDate.of(2025, 7, 25))!!
+        assertTrue(leapSixth.isLeapMonth)
+        assertEquals(6, leapSixth.lunarMonth)
+        assertEquals(1, leapSixth.lunarDay)
+        assertEquals("闰六月", leapSixth.lunarDayText)
+        assertEquals("闰六月初一", leapSixth.lunarFullMonthDayText)
+
+        // Sub-label priority + holiday rest/work badges + showLunar toggle
+        val calSpecial = CalendarBookItem(id = "c_sp", name = "生日与纪念日", calendar_type = "special")
+        val calHoliday = CalendarBookItem(id = "c_hl", name = "中国节假日", calendar_type = "holiday", is_subscribed = 1)
+        val calNormal = CalendarBookItem(id = "c_nm", name = "默认日历", calendar_type = "normal")
+        val calMap = listOf(calSpecial, calHoliday, calNormal).associateBy { it.id }
+
+        // Special event takes priority over solar term/lunar day
+        val momBday = CalendarEventItem(
+            id = "e_bday", calendar_id = "c_sp", title = "妈妈生日",
+            start_at = "2026-12-07", end_at = "2026-12-07", is_all_day = true
+        )
+        val spLabel = ChineseCalendarHelper.resolveDayCellSubLabel(
+            date = LocalDate.of(2026, 12, 7),
+            showLunar = true,
+            dayEvents = listOf(momBday),
+            calMap = calMap
+        )
+        assertEquals("妈妈生日", spLabel.text)
+        assertEquals(DaySubLabelKind.SPECIAL_EVENT, spLabel.kind)
+        assertTrue(spLabel.isAccent)
+
+        // Subscribed holiday compacts verbose suffix cleanly on a normal day
+        val macau = CalendarEventItem(
+            id = "e_macau", calendar_id = "c_hl", title = "澳门回归纪念日",
+            start_at = "2026-12-20", end_at = "2026-12-20", is_all_day = true
+        )
+        val macauLabel = ChineseCalendarHelper.resolveDayCellSubLabel(
+            date = LocalDate.of(2026, 12, 20),
+            showLunar = true,
+            dayEvents = listOf(macau),
+            calMap = calMap
+        )
+        assertEquals("澳门回归", macauLabel.text)
+        assertEquals(DaySubLabelKind.FESTIVAL, macauLabel.kind)
+
+        // Rest / work badges from holiday calendar preserve lunar day for bare rest marker
+        val restDay = CalendarEventItem(
+            id = "e_rest", calendar_id = "c_hl", title = "休",
+            start_at = "2027-01-02", end_at = "2027-01-02", is_all_day = true
+        )
+        val restLabel = ChineseCalendarHelper.resolveDayCellSubLabel(
+            date = LocalDate.of(2027, 1, 2),
+            showLunar = true,
+            dayEvents = listOf(restDay),
+            calMap = calMap
+        )
+        assertEquals("廿五", restLabel.text)
+        assertEquals(DayHolidayBadge.REST, restLabel.holidayBadge)
+
+        val workDay = CalendarEventItem(
+            id = "e_work", calendar_id = "c_hl", title = "春节调休补班",
+            start_at = "2026-12-06", end_at = "2026-12-06", is_all_day = true
+        )
+        assertEquals(
+            DayHolidayBadge.WORK,
+            ChineseCalendarHelper.detectHolidayBadge(listOf(workDay), calMap)
+        )
+
+        // showLunar = false hides regular lunar text while keeping special events visible
+        val noLunarNormal = ChineseCalendarHelper.resolveDayCellSubLabel(
+            date = LocalDate.of(2026, 12, 6),
+            showLunar = false,
+            dayEvents = emptyList(),
+            calMap = calMap
+        )
+        assertEquals("", noLunarNormal.text)
+        assertEquals(DaySubLabelKind.NONE, noLunarNormal.kind)
+
+        val noLunarSpecial = ChineseCalendarHelper.resolveDayCellSubLabel(
+            date = LocalDate.of(2026, 12, 7),
+            showLunar = false,
+            dayEvents = listOf(momBday),
+            calMap = calMap
+        )
+        assertEquals("妈妈生日", noLunarSpecial.text)
+    }
+
+    @Test
+    fun testExpandedMonthLayoutMetricsProportionsAndClamps() {
+        // Typical portrait phone (e.g. 412x892dp -> MonthView availableHeight ~ 688dp)
+        val phone5 = CalendarLayoutHelper.computeExpandedMonthMetrics(
+            availableHeightDp = 688f,
+            rowCount = 5,
+            showLunar = true
+        )
+        val phone6 = CalendarLayoutHelper.computeExpandedMonthMetrics(
+            availableHeightDp = 688f,
+            rowCount = 6,
+            showLunar = true
+        )
+        val section5 = phone5.gridHeightDp + CalendarLayoutHelper.MONTH_CHROME_HEIGHT_DP
+        val section6 = phone6.gridHeightDp + CalendarLayoutHelper.MONTH_CHROME_HEIGHT_DP
+        // Expanded calendar panel targets ~63% of MonthView (~60% of full screen with TopBar)
+        assertEquals(688f * CalendarLayoutHelper.EXPANDED_SECTION_HEIGHT_RATIO, section5, 1.5f)
+        assertEquals(section5, section6, 1.5f)
+        // Generous cell heights: > 60dp for 5 rows, > 50dp for 6 rows
+        assertTrue("5-row phone cell height should be generous (${phone5.rowHeightDp})", phone5.rowHeightDp >= 60f)
+        assertTrue("6-row phone cell height should be legible (${phone6.rowHeightDp})", phone6.rowHeightDp >= 50f)
+        // Preserves healthy daily schedule list area below
+        assertTrue(688f - section5 >= CalendarLayoutHelper.MIN_EVENT_LIST_HEIGHT_DP)
+
+        // Small phone 6-row month never crushes cells below 48dp when lunar is enabled
+        val smallPhone6 = CalendarLayoutHelper.computeExpandedMonthMetrics(
+            availableHeightDp = 568f,
+            rowCount = 6,
+            showLunar = true
+        )
+        assertTrue("small phone 6-row cell should stay >= 48dp (${smallPhone6.rowHeightDp})", smallPhone6.rowHeightDp >= 47.9f)
+        assertTrue(568f - (smallPhone6.gridHeightDp + CalendarLayoutHelper.MONTH_CHROME_HEIGHT_DP) >= CalendarLayoutHelper.MIN_EVENT_LIST_HEIGHT_DP)
+
+        // Landscape phone clamps gracefully and never consumes entire container height
+        val landscape5 = CalendarLayoutHelper.computeExpandedMonthMetrics(
+            availableHeightDp = 320f,
+            rowCount = 5,
+            showLunar = true
+        )
+        assertTrue(landscape5.rowHeightDp >= 24f)
+        assertTrue(landscape5.gridHeightDp + CalendarLayoutHelper.MONTH_CHROME_HEIGHT_DP < 320f)
+
+        // Large tablet clamps row height & grid height cleanly
+        val tablet5 = CalendarLayoutHelper.computeExpandedMonthMetrics(
+            availableHeightDp = 1080f,
+            rowCount = 5,
+            showLunar = true
+        )
+        assertTrue(tablet5.rowHeightDp <= CalendarLayoutHelper.MAX_ROW_HEIGHT_DP + 0.01f)
+        assertTrue(tablet5.gridHeightDp <= CalendarLayoutHelper.MAX_GRID_HEIGHT_DP + 0.01f)
+
+        // 4-row February never stretches rows beyond MAX_ROW_HEIGHT_DP
+        val feb4 = CalendarLayoutHelper.computeExpandedMonthMetrics(
+            availableHeightDp = 720f,
+            rowCount = 4,
+            showLunar = true
+        )
+        assertTrue(feb4.rowHeightDp <= CalendarLayoutHelper.MAX_ROW_HEIGHT_DP + 0.01f)
+    }
 }

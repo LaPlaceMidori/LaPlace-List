@@ -1453,8 +1453,10 @@ struct CalendarEventInspector: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 HStack(spacing: 6) {
+                    let liveCals = store.data?.calendars ?? []
+                    let activeCal = (liveCals.isEmpty ? calendars : liveCals).first(where: { $0.id == calendarId })
                     Circle()
-                        .fill(Color(hexString: calendars.first(where: { $0.id == calendarId })?.color ?? "#3B82F6"))
+                        .fill(Color(hexString: activeCal?.color ?? "#3B82F6"))
                         .frame(width: 8, height: 8)
                     Text("日程详情")
                         .font(.system(size: 13, weight: .semibold))
@@ -1476,9 +1478,9 @@ struct CalendarEventInspector: View {
                     }
 
                     inspectorRow(icon: "calendar", label: "日历本") {
-                        LPMenuPicker(
+                        CalendarBookMenuPicker(
                             selection: $calendarId,
-                            options: calendars.map { .init(value: $0.id, label: $0.name) }
+                            fallbackCalendars: calendars
                         )
                         .onChange(of: calendarId) { _, _ in commit() }
                     }
@@ -1745,6 +1747,7 @@ struct CalendarEventEditorSheet: View {
     @State private var showStartPopover: Bool = false
     @State private var showEndPopover: Bool = false
     @State private var showUntilPopover: Bool = false
+    @State private var hasInitialized: Bool = false
 
     private let repeatOptions: [LPMenuPicker<String>.Option] = [
         .init(value: "", label: "不重复"),
@@ -1778,9 +1781,9 @@ struct CalendarEventEditorSheet: View {
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    LPMenuPicker(
+                    CalendarBookMenuPicker(
                         selection: $calendarId,
-                        options: calendars.map { .init(value: $0.id, label: $0.name) }
+                        fallbackCalendars: calendars
                     )
                 }
 
@@ -1916,7 +1919,10 @@ struct CalendarEventEditorSheet: View {
         .frame(width: 460, height: 510)
         .lpCanvasBackground()
         .onAppear {
-            calendarId = calendars.first?.id ?? "cal_default"
+            guard !hasInitialized else { return }
+            hasInitialized = true
+            let liveCals = store.data?.calendars ?? []
+            calendarId = (liveCals.isEmpty ? calendars : liveCals).first?.id ?? "cal_default"
             isAllDay = draft.isAllDay
             reminderLeadMinutes = store.data?.preferences.effectiveLeadMinutes ?? 10
             let baseDay = DateHelper.parseYmd(draft.dateKey) ?? Date()
@@ -1987,6 +1993,211 @@ struct CalendarEventEditorSheet: View {
                 repeatUntil: ru,
                 reminders: remArr
             )
+        }
+    }
+}
+
+// MARK: - Inline Calendar Book Picker with Quick Create
+
+private struct CalendarBookMenuPicker: View {
+    @EnvironmentObject var store: AppStore
+    @LPAmbient private var ambient
+    @Binding var selection: String
+    let fallbackCalendars: [CalendarBookItem]
+
+    @State private var hovering = false
+    @State private var showQuickCreate = false
+    @State private var recentlyCreated: [CalendarBookItem] = []
+
+    private var availableCalendars: [CalendarBookItem] {
+        let live = store.data?.calendars ?? []
+        var base = live.isEmpty ? fallbackCalendars : live
+        if base.isEmpty {
+            base = [CalendarBookItem(id: "cal_default", name: "默认日历", color: "#3B82F6", is_default: 1, is_visible: 1)]
+        }
+        let existingIds = Set(base.map(\.id))
+        let extras = recentlyCreated.filter { !existingIds.contains($0.id) }
+        return extras.isEmpty ? base : base + extras
+    }
+
+    private var currentCalendar: CalendarBookItem? {
+        availableCalendars.first(where: { $0.id == selection })
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Menu {
+            ForEach(availableCalendars) { cal in
+                Button {
+                    selection = cal.id
+                } label: {
+                    if cal.id == selection {
+                        Label(cal.name, systemImage: "checkmark")
+                    } else {
+                        Text(cal.name)
+                    }
+                }
+            }
+            Divider()
+            Button {
+                showQuickCreate = true
+            } label: {
+                Label("新建日历…", systemImage: "plus")
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(Color(hexString: currentCalendar?.color ?? "#3B82F6"))
+                    .frame(width: 8, height: 8)
+                Text(currentCalendar?.name ?? "默认日历")
+                    .font(LPTheme.Typography.callout)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+            .background(
+                shape.fill(hovering && !ambient.eInk ? LPTheme.Surface.hover : ambient.surface(.inset))
+            )
+            .overlay(
+                shape.strokeBorder(ambient.hairline, lineWidth: ambient.hairlineWidth)
+            )
+            .contentShape(shape)
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .lpAnimation(LPTheme.Motion.hover, value: hovering)
+        .popover(isPresented: $showQuickCreate, arrowEdge: .bottom) {
+            QuickCreateCalendarPopover(
+                onCancel: { showQuickCreate = false },
+                onCreated: { created in
+                    recentlyCreated.removeAll(where: { $0.id == created.id })
+                    recentlyCreated.append(created)
+                    selection = created.id
+                    showQuickCreate = false
+                }
+            )
+            .environmentObject(store)
+            .lpAppearance(eInk: false, oled: store.oledTrueDark, accent: store.accentColor)
+            .tint(store.accentColor)
+        }
+    }
+}
+
+private struct QuickCreateCalendarPopover: View {
+    @EnvironmentObject var store: AppStore
+    @LPAmbient private var ambient
+    var onCancel: () -> Void
+    var onCreated: (CalendarBookItem) -> Void
+
+    @State private var name: String = ""
+    @State private var colorHex: String = "#3B82F6"
+    @State private var calendarType: CalendarBookType = .normal
+    @State private var isSubmitting: Bool = false
+
+    private let palette: [String] = [
+        "#3B82F6", "#2E9E83", "#8B5CF6", "#F59E0B", "#EC4899", "#EF4444",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("新建日历")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                LPIconButton(symbol: "xmark", help: "关闭", size: 22) {
+                    if !isSubmitting { onCancel() }
+                }
+            }
+
+            Rectangle().fill(ambient.hairline).frame(height: ambient.hairlineWidth)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("日历名称")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                LPTextField(placeholder: "例如：工作、学习、家庭", text: $name, symbol: "calendar", onSubmit: submit)
+                    .disabled(isSubmitting)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("日历属性")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                LPSegmented(
+                    selection: $calendarType,
+                    options: CalendarBookType.allCases.map { LPSegmentedOption($0, $0.label) },
+                    fill: true
+                )
+                .disabled(isSubmitting)
+            }
+
+            HStack {
+                Text("颜色")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                HStack(spacing: 8) {
+                    ForEach(palette, id: \.self) { hex in
+                        Button {
+                            if !isSubmitting { colorHex = hex }
+                        } label: {
+                            Circle()
+                                .fill(Color(hexString: hex))
+                                .frame(width: 20, height: 20)
+                                .overlay(Circle().strokeBorder(.white, lineWidth: colorHex.uppercased() == hex ? 2.5 : 0))
+                                .shadow(color: .black.opacity(colorHex.uppercased() == hex ? 0.2 : 0), radius: 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Rectangle().fill(ambient.hairline).frame(height: ambient.hairlineWidth)
+
+            HStack(spacing: LPTheme.Space.s) {
+                Spacer()
+                LPActionButton(title: "取消", kind: .secondary, size: .compact) {
+                    if !isSubmitting { onCancel() }
+                }
+                .disabled(isSubmitting)
+
+                if isSubmitting {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("创建中…")
+                            .font(LPTheme.Typography.captionEmphasis)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                } else {
+                    LPActionButton(title: "创建", kind: .primary, size: .compact, action: submit)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(LPTheme.Space.l)
+        .frame(width: 340)
+        .lpCanvasBackground()
+    }
+
+    private func submit() {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !isSubmitting else { return }
+        let hex = colorHex
+        let selectedType = calendarType
+        isSubmitting = true
+        Task {
+            let created = await store.createCalendar(name: clean, color: hex, calendarType: selectedType)
+            isSubmitting = false
+            if let created {
+                onCreated(created)
+            }
         }
     }
 }

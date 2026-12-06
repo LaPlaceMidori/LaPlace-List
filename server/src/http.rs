@@ -595,21 +595,6 @@ pub fn route_request(
                 .flatten()
                 .collect();
 
-            let filters: Vec<Value> = tx
-                .prepare("SELECT id, name, icon, color, rules_json FROM filters WHERE user_id=?1 ORDER BY sort_order ASC")?
-                .query_map(params![user_id], |r| {
-                    let rules: Value = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or(json!({}));
-                    Ok(json!({
-                        "id": r.get::<_, String>(0)?,
-                        "name": r.get::<_, String>(1)?,
-                        "icon": r.get::<_, Option<String>>(2)?,
-                        "color": r.get::<_, Option<String>>(3)?,
-                        "rules": rules
-                    }))
-                })?
-                .flatten()
-                .collect();
-
             let matrix_views: Vec<Value> = tx
                 .prepare("SELECT id, name, is_default, quadrants_json FROM matrix_views WHERE user_id=?1 ORDER BY sort_order ASC")?
                 .query_map(params![user_id], |r| {
@@ -700,7 +685,6 @@ pub fn route_request(
                 calendars,
                 calendar_events,
                 calendar_subscriptions,
-                filters,
                 matrix_views,
                 countdowns,
                 sticky_notes,
@@ -718,7 +702,6 @@ pub fn route_request(
                     calendars,
                     calendar_events,
                     calendar_subscriptions,
-                    filters,
                     matrix_views,
                     countdowns,
                     sticky_notes,
@@ -746,7 +729,6 @@ pub fn route_request(
                     "calendarEvents": calendar_events,
                     "calendarSubscriptions": calendar_subscriptions,
                     "calendarPresets": presets_manifest_json(),
-                    "filters": filters,
                     "matrixViews": matrix_views,
                     "countdowns": countdowns,
                     "stickyNotes": sticky_notes
@@ -1153,85 +1135,6 @@ pub fn route_request(
             }) {
                 Ok(((), seq)) => {
                     state.ws.broadcast(user_id, "tag", "delete", Some(id), seq);
-                    json_res(200, json!({"ok": true, "syncSeq": seq}))
-                }
-                Err(e) => api_err_res(e),
-            };
-        }
-    }
-
-    // Filters CRUD
-    if method == "POST" && path == "/api/v1/filters" {
-        let b = parse_body(body_bytes);
-        let name = b
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("自定义过滤器")
-            .trim()
-            .to_string();
-        let id = gen_id("flt");
-        let ts = now_iso();
-        let rules = b
-            .get("rules")
-            .cloned()
-            .unwrap_or_else(|| json!({"logic": "AND", "conditions": []}));
-        return match state.db.mutate(|tx| {
-            tx.execute(
-                "INSERT INTO filters (id, user_id, name, icon, color, rules_json, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, 'line.3.horizontal.decrease', ?4, ?5, 99, ?6, ?7)",
-                params![id, user_id, name, b.get("color").and_then(|v| v.as_str()).unwrap_or("#2E9E83"), rules.to_string(), ts, ts],
-            )?;
-            Ok(())
-        }) {
-            Ok(((), seq)) => {
-                state.ws.broadcast(user_id, "filter", "create", Some(&id), seq);
-                json_res(201, json!({"id": id, "syncSeq": seq}))
-            }
-            Err(e) => api_err_res(e),
-        };
-    }
-
-    if path.starts_with("/api/v1/filters/") {
-        let id = &path["/api/v1/filters/".len()..];
-        if method == "PATCH" {
-            let b = parse_body(body_bytes);
-            return match state.db.mutate(|tx| {
-                let Some((cur_name, cur_col, cur_rules)) = tx
-                    .query_row(
-                        "SELECT name, COALESCE(color, '#2E9E83'), rules_json FROM filters WHERE id=?1 AND user_id=?2",
-                        params![id, user_id],
-                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
-                    )
-                    .optional()?
-                else {
-                    return Err(ApiError::NotFound("NOT_FOUND"));
-                };
-                tx.execute(
-                    "UPDATE filters SET name=?1, color=?2, rules_json=?3, updated_at=?4 WHERE id=?5 AND user_id=?6",
-                    params![
-                        b.get("name").and_then(|v| v.as_str()).unwrap_or(&cur_name),
-                        b.get("color").and_then(|v| v.as_str()).unwrap_or(&cur_col),
-                        b.get("rules").map(|v| v.to_string()).unwrap_or(cur_rules),
-                        now_iso(),
-                        id,
-                        user_id
-                    ],
-                )?;
-                Ok(())
-            }) {
-                Ok(((), seq)) => {
-                    state.ws.broadcast(user_id, "filter", "update", Some(id), seq);
-                    json_res(200, json!({"ok": true, "syncSeq": seq}))
-                }
-                Err(e) => api_err_res(e),
-            };
-        }
-        if method == "DELETE" {
-            return match state.db.mutate(|tx| {
-                tx.execute("DELETE FROM filters WHERE id=?1 AND user_id=?2", params![id, user_id])?;
-                Ok(())
-            }) {
-                Ok(((), seq)) => {
-                    state.ws.broadcast(user_id, "filter", "delete", Some(id), seq);
                     json_res(200, json!({"ok": true, "syncSeq": seq}))
                 }
                 Err(e) => api_err_res(e),

@@ -430,16 +430,13 @@ enum LocalAiService {
 
         let prefs = store.data?.preferences ?? AppPreferences()
         let lists = store.data?.lists ?? []
-        let sections = store.data?.sections ?? []
         let openTasks = (store.data?.tasks ?? []).filter { $0.kind == "task" && $0.status == "todo" }
         let calBooks = store.data?.calendars ?? []
         let calEvents = store.data?.calendarEvents ?? []
         let countdowns = store.data?.countdowns ?? []
 
         let listSnapshot = lists.map { l -> String in
-            let secs = sections.filter { $0.list_id == l.id }.map { "\($0.name)[section_id=\($0.id)]" }
-            let secText = secs.isEmpty ? "" : " 看板分组:\(secs.joined(separator: ","))"
-            return "- \(l.name) [list_id=\(l.id), kind=\(l.kind), view_mode=\(l.view_mode)]\(secText)"
+            return "- \(l.name) [list_id=\(l.id), kind=\(l.kind)]"
         }.joined(separator: "\n")
 
         let taskSnapshot = openTasks.prefix(50).map { t -> String in
@@ -482,7 +479,7 @@ enum LocalAiService {
           - **日历日程 (`calendar_events`)、日历本属性 (`calendar_type`)、节假日订阅与系统通知提醒**：**与待办事项严格分离**的日程安排（归属日历本 `calendars`：\(calBookNames.isEmpty ? "默认日历[calendar_id=cal_default, type=normal]" : calBookNames)），使用 `manage_calendar`！支持：① 日历本属性 `calendar_type`（`normal`=普通日历，日常日程与普通全天日程均显示在普通列表绝不置顶；`holiday`=节假日日历，置顶顶部特殊日期横幅；`special`=特殊日期日历，如生日/纪念日，置顶顶部特殊日期横幅），创建/更新日历本时通过 `create_calendar` / `update_calendar` 传入 `calendar_type`；② 单日程提醒参数 `reminder_mode`（`default` / `both` / `lead_only` / `ontime_only` / `none`）与 `lead_minutes`；③ 一键订阅导入国家传统节日与法定休班日历（`action="subscribe_calendar"`，支持 `preset_key`：`cn_full`、`jp_full`、`hk_zh`、`tw_zh`、`kr_ko`、`sg_zh`、`us_en`、`gb_en` 或自定义 `.ics` `url`），以及 `sync_subscription` / `unsubscribe_calendar`。切勿将用户的日历日程写入 `tasks` 待办表，也切勿将普通待办写进日历日程。
           - **全局偏好与通知提醒设置 (`preferences`)**：当前全局日程默认提醒规则为「\(prefs.defaultSummaryLabel)」，提示音：\(prefs.effectiveNotifySound ? "开启" : "关闭")，待办定时提醒：\(prefs.effectiveTaskNotifyEnabled ? "开启" : "关闭")。当用户要求调整全局默认提前分钟数、切换全局提醒模式（提前+准点 / 仅提前 / 仅准点 / 默认不提醒）、开关通知或修改主题/周起始日/农历时，调用 `manage_preferences`！
           - **跨服务端备份导出与迁移导入 (`manage_backup` & 客户端设置页)**：支持通过客户端 **「设置 → 服务器 → 跨服务端数据迁移与备份」**（或菜单栏 `文件`）一键导出 `.json` 本地完整备份文件并在另一个连接不同服务端的客户端内导入恢复，亦支持通过 MCP `manage_backup` 执行全量快照导出与 `merge` / `replace` 模式导入。
-          - 组织结构（清单 `list`、看板视图与分组列 `kanban` + `sections`、标签 `tags`、自定义多条件过滤器 `filters`、四象限、垃圾桶恢复与清理）
+          - 组织结构（清单 `list`、多清单看板视图 `kanban`、标签 `tags`、四象限、垃圾桶恢复与清理）
           - 辅助模块（正数/倒数纪念日 `countdowns`、桌面便签 `sticky_notes`、效率统计概览）
         - **非通用助手限制**：对于与操作本软件、个人任务/清单/日历日程/通知提醒/倒数日/便签管理**完全无关**的请求（例如编写程序代码、闲聊八卦、解答学科考题、写小说诗歌、无关百科问答等），请用一两句话礼貌拒绝，明确告知：「我是 LaPlace List 软件专属操作助手，仅协助您管理与操作本软件内的待办任务、清单、日历日程、通知提醒、倒数日与便签，不提供通用问答服务。」
 

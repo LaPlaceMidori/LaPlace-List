@@ -1,6 +1,7 @@
 package com.laplacelist.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,15 +16,19 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -142,10 +147,18 @@ fun CalendarEventEditorSheet(
     var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
 
     var showCalMenu by remember { mutableStateOf(false) }
+    var showCreateCalendarDialog by remember { mutableStateOf(false) }
+    var recentlyCreatedCalendars by remember(editing?.id) { mutableStateOf<List<CalendarBookItem>>(emptyList()) }
     var showRepeatMenu by remember { mutableStateOf(false) }
     var showRemMenu by remember { mutableStateOf(false) }
     var pickingDateTarget by remember { mutableStateOf<String?>(null) } // start | end | until
     var pickingTimeTarget by remember { mutableStateOf<String?>(null) } // start | end
+
+    val availableCalendars = remember(calendars, recentlyCreatedCalendars) {
+        val existingIds = calendars.map { it.id }.toSet()
+        val extras = recentlyCreatedCalendars.filter { it.id !in existingIds }
+        if (extras.isEmpty()) calendars else calendars + extras
+    }
 
     fun commit() {
         val clean = title.trim()
@@ -251,21 +264,86 @@ fun CalendarEventEditorSheet(
             )
 
             // Calendar Book Picker
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("日历", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary, modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LaPlaceSpacing.sm)
+            ) {
+                Text(
+                    text = "日历",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
                 Box {
-                    val curCal = calendars.firstOrNull { it.id == calendarId }
+                    val curCal = availableCalendars.firstOrNull { it.id == calendarId }
                     LaPlaceSecondaryButton(
                         label = curCal?.name ?: "默认日历",
-                        onClick = { showCalMenu = true }
+                        onClick = { showCalMenu = true },
+                        modifier = Modifier.widthIn(max = 230.dp)
                     )
                     DropdownMenu(expanded = showCalMenu, onDismissRequest = { showCalMenu = false }) {
-                        calendars.forEach { cal ->
+                        availableCalendars.forEach { cal ->
+                            val isSelected = cal.id == calendarId
+                            val calColor = LPColors.parseHex(cal.color, tokens.accent)
                             DropdownMenuItem(
-                                text = { Text(cal.name) },
-                                onClick = { calendarId = cal.id; showCalMenu = false }
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(calColor)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = cal.name,
+                                        color = if (isSelected) tokens.accent else tokens.textPrimary,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "已选",
+                                            tint = tokens.accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    calendarId = cal.id
+                                    showCalMenu = false
+                                }
                             )
                         }
+                        LaPlaceDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "新建日历",
+                                    color = tokens.accent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            onClick = {
+                                showCalMenu = false
+                                showCreateCalendarDialog = true
+                            }
+                        )
                     }
                 }
             }
@@ -457,6 +535,18 @@ fun CalendarEventEditorSheet(
         }
     }
 
+    if (showCreateCalendarDialog) {
+        CreateCalendarBookDialog(
+            repo = repo,
+            onDismiss = { showCreateCalendarDialog = false },
+            onCreated = { created ->
+                recentlyCreatedCalendars = recentlyCreatedCalendars.filterNot { it.id == created.id } + created
+                calendarId = created.id
+                showCreateCalendarDialog = false
+            }
+        )
+    }
+
     when (pickingDateTarget) {
         "start" -> LaPlaceDatePickerDialog(
             initialDate = startDate,
@@ -515,6 +605,139 @@ fun CalendarEventEditorSheet(
             }
         )
     }
+}
+
+@Composable
+private fun CreateCalendarBookDialog(
+    repo: AppRepository,
+    onDismiss: () -> Unit,
+    onCreated: (CalendarBookItem) -> Unit
+) {
+    val tokens = LocalLaPlaceTokens.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var colorHex by remember { mutableStateOf("#2563EB") }
+    var calendarType by remember { mutableStateOf(CalendarBookType.NORMAL) }
+    var isCreating by remember { mutableStateOf(false) }
+
+    val dialogShape = RoundedCornerShape(LaPlaceRadius.Sheet)
+    val containerColor = if (tokens.isEInk) {
+        tokens.surfaceCanvas
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isCreating) onDismiss() },
+        modifier = if (tokens.isEInk) {
+            Modifier.border(1.25.dp, tokens.hairline, dialogShape)
+        } else {
+            Modifier
+        },
+        shape = dialogShape,
+        containerColor = containerColor,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        tonalElevation = 0.dp,
+        title = {
+            Text(
+                text = "新建日历",
+                style = MaterialTheme.typography.headlineSmall,
+                color = tokens.textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.md)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("日历名称") },
+                    placeholder = { Text("例如：工作、学习、家庭") },
+                    singleLine = true,
+                    enabled = !isCreating,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "日历属性",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.textSecondary
+                )
+                LaPlaceSegmentedBar(
+                    options = listOf(
+                        CalendarBookType.NORMAL to CalendarBookType.NORMAL.label,
+                        CalendarBookType.HOLIDAY to CalendarBookType.HOLIDAY.label,
+                        CalendarBookType.SPECIAL to CalendarBookType.SPECIAL.label
+                    ),
+                    selected = calendarType,
+                    onSelect = { calendarType = it },
+                    enabled = !isCreating
+                )
+                Text(
+                    text = "颜色",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.textSecondary
+                )
+                LaPlaceColorSwatchRow(
+                    selectedHex = colorHex,
+                    onSelect = { if (!isCreating) colorHex = it }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { if (!isCreating) onDismiss() },
+                enabled = !isCreating
+            ) {
+                Text(
+                    text = "取消",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.textSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && !isCreating,
+                onClick = {
+                    val clean = name.trim()
+                    if (clean.isEmpty() || isCreating) return@TextButton
+                    isCreating = true
+                    scope.launch {
+                        val created = repo.createCalendar(clean, colorHex, calendarType.rawValue)
+                        isCreating = false
+                        if (created != null) {
+                            onCreated(created)
+                        }
+                    }
+                }
+            ) {
+                if (isCreating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = tokens.accent
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "创建中…",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.accent
+                    )
+                } else {
+                    Text(
+                        text = "创建",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (name.isNotBlank()) tokens.accent else tokens.textTertiary
+                    )
+                }
+            }
+        }
+    )
 }
 
 @Composable

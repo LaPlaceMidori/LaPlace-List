@@ -93,7 +93,6 @@ final class AppStore: ObservableObject {
     @Published var focusQuickAdd: Bool = false
     @Published var showNewListSheet: Bool = false
     @Published var showNewTagSheet: Bool = false
-    @Published var showNewFilterSheet: Bool = false
     @Published var pendingBackupImport: BackupImportDraft? = nil
     @Published var isBackupBusy: Bool = false
 
@@ -111,9 +110,6 @@ final class AppStore: ObservableObject {
             switch activeModule {
             case .list:
                 return .scope(scope)
-            case .kanban:
-                if case .list = scope { return .scope(scope) }
-                return .tool(activeModule)
             default:
                 return .tool(activeModule)
             }
@@ -122,27 +118,16 @@ final class AppStore: ObservableObject {
             guard let newValue else { return }
             switch newValue {
             case .scope(let s):
-                if s != scope {
+                if s != scope || activeModule != .list {
                     selectedTaskId = nil
                     selectedEventId = nil
                 }
                 scope = s
-                if case .list(let lid) = s, let l = data?.lists.first(where: { $0.id == lid }) {
-                    if l.view_mode == "kanban" {
-                        activeModule = .kanban
-                    } else {
-                        activeModule = .list
-                    }
-                } else {
-                    activeModule = .list
-                }
+                activeModule = .list
             case .tool(let m):
                 if m != activeModule {
                     selectedTaskId = nil
                     selectedEventId = nil
-                }
-                if m == .kanban, case .list = scope {
-                    scope = .all
                 }
                 activeModule = m
             }
@@ -454,18 +439,20 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - Lists, Tags & Filters CRUD
+    // MARK: - Lists & Tags CRUD
 
-    func createList(name: String, symbol: String, color: String, kind: String = "task", viewMode: String = "list") async {
+    func createList(name: String, symbol: String, color: String, kind: String = "task") async {
         guard let api else { return }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         do {
             let ack = try await api.sendAck("/api/v1/lists", method: "POST", body: [
-                "name": clean, "icon": symbol, "color": color, "kind": kind, "view_mode": viewMode,
+                "name": clean, "icon": symbol, "color": color, "kind": kind, "view_mode": "list",
             ])
             await refresh(minSeq: ack.syncSeq)
-            if let createdId = ack.id, data?.lists.contains(where: { $0.id == createdId }) == true {
+            if activeModule == .kanban {
+                showToast("已创建清单「\(clean)」")
+            } else if let createdId = ack.id, data?.lists.contains(where: { $0.id == createdId }) == true {
                 sidebarSelection = .scope(.list(createdId))
             }
         } catch {
@@ -528,42 +515,12 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func saveFilter(id: String?, name: String, color: String, rules: [String: Any]) async {
-        guard let api else { return }
-        do {
-            if let id {
-                let ack = try await api.sendAck("/api/v1/filters/\(id)", method: "PATCH", body: ["name": name, "color": color, "rules": rules])
-                await refresh(minSeq: ack.syncSeq)
-            } else {
-                let ack = try await api.sendAck("/api/v1/filters", method: "POST", body: ["name": name, "color": color, "rules": rules])
-                await refresh(minSeq: ack.syncSeq)
-                if let createdId = ack.id, data?.filters.contains(where: { $0.id == createdId }) == true {
-                    sidebarSelection = .scope(.filter(createdId))
-                }
-            }
-        } catch {
-            showToast("保存过滤器失败：\(error.localizedDescription)")
-        }
-    }
-
-    func deleteFilter(_ id: String) async {
-        guard let api else { return }
-        do {
-            let ack = try await api.sendAck("/api/v1/filters/\(id)", method: "DELETE")
-            if scope == .filter(id) { scope = .all }
-            await refresh(minSeq: ack.syncSeq)
-        } catch {
-            showToast("删除过滤器失败：\(error.localizedDescription)")
-        }
-    }
-
     // MARK: - Tasks & Trash CRUD
 
-    func quickAddTask(_ text: String, listId: String? = nil, sectionId: String? = nil, defaultDue: String? = nil) async {
+    func quickAddTask(_ text: String, listId: String? = nil, defaultDue: String? = nil) async {
         guard let api, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         var body: [String: Any] = ["text": text]
         if let listId { body["list_id"] = listId }
-        if let sectionId { body["section_id"] = sectionId }
         if let defaultDue { body["defaultDueDate"] = defaultDue }
         do {
             let ack = try await api.sendAck("/api/v1/tasks/quick-add", method: "POST", body: body)
@@ -659,10 +616,12 @@ final class AppStore: ObservableObject {
 
     // MARK: - Independent Calendars & Events CRUD
 
-    func createCalendar(name: String, color: String = "#3B82F6", calendarType: CalendarBookType = .normal) async {
-        guard let api else { return }
+    @discardableResult
+    func createCalendar(name: String, color: String = "#3B82F6", calendarType: CalendarBookType = .normal) async -> CalendarBookItem? {
+        guard let api else { return nil }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        guard !clean.isEmpty else { return nil }
+        let previousIds = Set((data?.calendars ?? []).map(\.id))
         do {
             let ack = try await api.sendAck("/api/v1/calendars", method: "POST", body: [
                 "name": clean,
@@ -670,9 +629,28 @@ final class AppStore: ObservableObject {
                 "calendar_type": calendarType.rawValue,
             ])
             await refresh(minSeq: ack.syncSeq)
+            let refreshed = data?.calendars ?? []
+            let created: CalendarBookItem? = {
+                if let createdId = ack.id, !createdId.isEmpty {
+                    return refreshed.first(where: { $0.id == createdId })
+                        ?? CalendarBookItem(
+                            id: createdId,
+                            name: clean,
+                            color: color,
+                            is_default: 0,
+                            is_visible: 1,
+                            calendar_type: calendarType.rawValue
+                        )
+                }
+                return refreshed.last(where: { !previousIds.contains($0.id) && $0.name == clean })
+                    ?? refreshed.last(where: { !previousIds.contains($0.id) })
+                    ?? refreshed.last(where: { $0.name == clean })
+            }()
             showToast("已创建日历本「\(clean)」")
+            return created
         } catch {
             showToast("创建日历本失败：\(error.localizedDescription)")
+            return nil
         }
     }
 

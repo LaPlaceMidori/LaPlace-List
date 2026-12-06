@@ -55,7 +55,7 @@ data class AppUiState(
  * - Single-flight coalesced refresh with monotonic syncSeq guard
  * - Real-time WebSocket auto-reconnect + 80ms debounce
  * - Coordinates local disk cache, AlarmManager exact notifications, Foreground Service & WorkManager
- * - Full CRUD for Tasks, Lists, Sections, Tags, Filters, Matrix, Calendars, Events, Subscriptions, Countdowns, Sticky Notes, Preferences, Backup Export/Import & MCP
+ * - Full CRUD for Tasks, Lists, Tags, Matrix, Calendars, Events, Subscriptions, Countdowns, Sticky Notes, Preferences, Backup Export/Import & MCP
  */
 class AppRepository(private val appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -180,16 +180,12 @@ class AppRepository(private val appContext: Context) {
 
     fun selectScope(taskScope: TaskScope) {
         _state.update { cur ->
-            val targetMod = if (taskScope is TaskScope.CustomList) {
-                val list = cur.data?.lists?.firstOrNull { it.id == taskScope.listId }
-                when (list?.view_mode) {
-                    "kanban" -> MainModule.KANBAN
-                    else -> MainModule.TASKS
-                }
-            } else {
-                MainModule.TASKS
-            }
-            cur.copy(activeModule = targetMod, scope = taskScope, selectedTaskId = null, selectedEventId = null)
+            cur.copy(
+                activeModule = MainModule.TASKS,
+                scope = taskScope,
+                selectedTaskId = null,
+                selectedEventId = null
+            )
         }
     }
 
@@ -443,7 +439,6 @@ class AppRepository(private val appContext: Context) {
     suspend fun createTask(
         title: String,
         listId: String? = null,
-        sectionId: String? = null,
         dueDate: String? = null,
         startDate: String? = null,
         isAllDay: Boolean = true,
@@ -464,7 +459,6 @@ class AppRepository(private val appContext: Context) {
                     if (!quadrant.isNullOrBlank()) put("quadrant", quadrant)
                     put("is_all_day", isAllDay)
                     if (!listId.isNullOrBlank()) put("list_id", listId)
-                    if (!sectionId.isNullOrBlank()) put("section_id", sectionId)
                     if (!dueDate.isNullOrBlank()) put("due_date", dueDate)
                     if (!startDate.isNullOrBlank()) put("start_date", startDate)
                     if (tags.isNotEmpty()) put("tags", tags)
@@ -527,7 +521,7 @@ class AppRepository(private val appContext: Context) {
         }
     }
 
-    // MARK: - Lists, Sections, Tags, Filters, Matrix
+    // MARK: - Lists, Tags, Matrix
 
     suspend fun saveList(id: String?, name: String, color: String, icon: String = "list.bullet", viewMode: String = "list") {
         val client = apiClient ?: return
@@ -561,41 +555,17 @@ class AppRepository(private val appContext: Context) {
         val client = apiClient ?: return
         try {
             val ack = client.sendAck("/api/v1/lists/$id", "DELETE")
-            if (_state.value.scope == TaskScope.CustomList(id)) {
-                selectScope(TaskScope.Today)
+            _state.update { cur ->
+                if (cur.scope == TaskScope.CustomList(id)) {
+                    cur.copy(scope = TaskScope.Today, selectedTaskId = null)
+                } else {
+                    cur
+                }
             }
             refresh(minSeq = ack.syncSeq)
             showToast("已删除清单")
         } catch (e: Exception) {
             showToast("删除清单失败：${e.message}")
-        }
-    }
-
-    suspend fun createSection(listId: String?, name: String) {
-        val client = apiClient ?: return
-        val clean = name.trim()
-        if (clean.isEmpty()) return
-        try {
-            val body = mapToJsonObject(buildMap {
-                put("name", clean)
-                if (!listId.isNullOrBlank()) put("list_id", listId)
-            })
-            val ack = client.sendAck("/api/v1/sections", "POST", body)
-            refresh(minSeq = ack.syncSeq)
-            showToast("已添加分组「$clean」")
-        } catch (e: Exception) {
-            showToast("创建分组失败：${e.message}")
-        }
-    }
-
-    suspend fun deleteSection(id: String) {
-        val client = apiClient ?: return
-        try {
-            val ack = client.sendAck("/api/v1/sections/$id", "DELETE")
-            refresh(minSeq = ack.syncSeq)
-            showToast("已删除分组")
-        } catch (e: Exception) {
-            showToast("删除分组失败：${e.message}")
         }
     }
 
@@ -617,38 +587,15 @@ class AppRepository(private val appContext: Context) {
     suspend fun deleteTag(id: String) {
         val client = apiClient ?: return
         try {
+            val targetName = _state.value.data?.tags?.firstOrNull { it.id == id }?.name
             val ack = client.sendAck("/api/v1/tags/$id", "DELETE")
+            if (targetName != null && _state.value.scope == TaskScope.Tag(targetName)) {
+                selectScope(TaskScope.Today)
+            }
             refresh(minSeq = ack.syncSeq)
             showToast("已删除标签")
         } catch (e: Exception) {
             showToast("删除标签失败：${e.message}")
-        }
-    }
-
-    suspend fun saveFilter(id: String?, name: String, color: String, rules: Map<String, Any?>) {
-        val client = apiClient ?: return
-        val clean = name.trim()
-        if (clean.isEmpty()) return
-        try {
-            val body = mapToJsonObject(mapOf("name" to clean, "color" to color, "rules" to rules))
-            val ack = if (id == null) client.sendAck("/api/v1/filters", "POST", body)
-            else client.sendAck("/api/v1/filters/$id", "PATCH", body)
-            refresh(minSeq = ack.syncSeq)
-            showToast(if (id == null) "已新建过滤器「$clean」" else "已更新过滤器")
-        } catch (e: Exception) {
-            showToast("保存过滤器失败：${e.message}")
-        }
-    }
-
-    suspend fun deleteFilter(id: String) {
-        val client = apiClient ?: return
-        try {
-            val ack = client.sendAck("/api/v1/filters/$id", "DELETE")
-            if (_state.value.scope == TaskScope.Filter(id)) selectScope(TaskScope.Today)
-            refresh(minSeq = ack.syncSeq)
-            showToast("已删除过滤器")
-        } catch (e: Exception) {
-            showToast("删除过滤器失败：${e.message}")
         }
     }
 
@@ -682,21 +629,38 @@ class AppRepository(private val appContext: Context) {
         name: String,
         color: String,
         calendarType: String = CalendarBookType.NORMAL.rawValue
-    ) {
-        val client = apiClient ?: return
+    ): CalendarBookItem? {
+        val client = apiClient ?: return null
         val clean = name.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) return null
         val normalizedType = CalendarBookType.parse(calendarType)?.rawValue ?: CalendarBookType.NORMAL.rawValue
-        try {
+        val previousIds = _state.value.data?.calendars?.map { it.id }?.toSet().orEmpty()
+        return try {
             val ack = client.sendAck(
                 "/api/v1/calendars",
                 "POST",
                 mapToJsonObject(mapOf("name" to clean, "color" to color, "calendar_type" to normalizedType))
             )
             refresh(minSeq = ack.syncSeq)
+            val refreshed = _state.value.data?.calendars.orEmpty()
+            val created = ack.id?.takeIf { it.isNotBlank() }?.let { createdId ->
+                refreshed.firstOrNull { it.id == createdId }
+                    ?: CalendarBookItem(
+                        id = createdId,
+                        name = clean,
+                        color = color,
+                        calendar_type = normalizedType,
+                        is_default = 0,
+                        is_visible = 1
+                    )
+            } ?: refreshed.lastOrNull { it.id !in previousIds && it.name == clean }
+                ?: refreshed.lastOrNull { it.id !in previousIds }
+                ?: refreshed.lastOrNull { it.name == clean }
             showToast("已新建日历本「$clean」")
+            created
         } catch (e: Exception) {
             showToast("新建日历本失败：${e.message}")
+            null
         }
     }
 

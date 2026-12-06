@@ -13,6 +13,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -52,7 +53,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
@@ -97,8 +97,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.laplace.ui.chrome.LaPlaceTopBar
 import com.laplace.ui.components.LaPlaceCard
 import com.laplace.ui.components.LaPlaceDivider
@@ -114,13 +116,17 @@ import com.laplacelist.android.data.AppUiState
 import com.laplacelist.android.data.CalendarBookItem
 import com.laplacelist.android.data.CalendarEventHelper
 import com.laplacelist.android.data.CalendarEventItem
+import com.laplacelist.android.data.CalendarLayoutHelper
 import com.laplacelist.android.data.CalendarScrollAction
 import com.laplacelist.android.data.CalendarScrollExpandStateMachine
+import com.laplacelist.android.data.ChineseCalendarHelper
 import com.laplacelist.android.data.DateHelper
+import com.laplacelist.android.data.DayHolidayBadge
 import com.laplacelist.android.data.EventLiveState
 import com.laplacelist.android.ui.theme.LPColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -145,7 +151,6 @@ private val CALENDAR_VIEW_OPTIONS: List<CalendarViewOption> = listOf(
 fun CalendarScreen(
     repo: AppRepository,
     uiState: AppUiState,
-    onOpenDrawer: () -> Unit,
     onCreateEvent: (LocalDate, Int?, Boolean) -> Unit,
     onEditEvent: (CalendarEventItem) -> Unit
 ) {
@@ -222,15 +227,6 @@ fun CalendarScreen(
                 title = headingTitle,
                 statusDotColor = if (uiState.syncState == "online") null else tokens.warning,
                 containerColor = tokens.surfaceCard,
-                navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(
-                            imageVector = Icons.Rounded.Menu,
-                            contentDescription = "清单",
-                            tint = tokens.textPrimary
-                        )
-                    }
-                },
                 titleContent = {
                     Row(
                         modifier = Modifier
@@ -1056,55 +1052,76 @@ private fun WeekView(
     onCreateEvent: (LocalDate) -> Unit,
     onEditEvent: (CalendarEventItem) -> Unit
 ) {
-    val selectedEvents = CalendarEventHelper.eventsOn(anchor, calendars, events)
+    val tokens = LocalLaPlaceTokens.current
+    val selectedEvents = remember(anchor, calendars, events) {
+        CalendarEventHelper.eventsOn(anchor, calendars, events)
+    }
     val expandController = rememberCalendarScrollExpandController(
         expanded = expanded,
         onExpandedChange = onExpandedChange
     )
+    val sheetShape = RoundedCornerShape(bottomStart = LaPlaceRadius.Hero, bottomEnd = LaPlaceRadius.Hero)
 
     Column(modifier = Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = tokens.surfaceCard,
+            shape = sheetShape,
+            border = if (tokens.isEInk) BorderStroke(1.25.dp, tokens.hairline) else null,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
         ) {
-            CompactWeekStrip(
-                anchor = anchor,
-                weekStartsSunday = weekStartsSunday,
-                showLunar = showLunar,
-                calendars = calendars,
-                events = events,
-                calMap = calMap,
-                onSelectDay = onSelectDay,
-                onStepWeek = onStepWeek,
-                onSwipeVertical = { dy ->
-                    if (dy < -28f) expandController.toggleManually(false)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = if (tokens.reduceMotion) fadeIn(snap()) else expandVertically(tween(200)) + fadeIn(tween(160)),
+                    exit = if (tokens.reduceMotion) fadeOut(snap()) else shrinkVertically(tween(200)) + fadeOut(tween(140))
+                ) {
+                    CompactWeekStrip(
+                        anchor = anchor,
+                        today = now.toLocalDate(),
+                        weekStartsSunday = weekStartsSunday,
+                        showLunar = showLunar,
+                        calendars = calendars,
+                        events = events,
+                        calMap = calMap,
+                        onSelectDay = onSelectDay,
+                        onStepWeek = onStepWeek,
+                        onSwipeVertical = { dy ->
+                            if (dy < -28f) expandController.toggleManually(false)
+                        }
+                    )
                 }
-            )
+
+                CalendarCollapseBar(
+                    day = anchor,
+                    showLunar = showLunar,
+                    expanded = expanded,
+                    pullProgress = expandController.pullProgress,
+                    onToggle = { expandController.toggleManually(!expanded) },
+                    onSwipeExpand = { expandController.toggleManually(true) },
+                    onSwipeCollapse = { expandController.toggleManually(false) }
+                )
+            }
         }
 
-        CalendarCollapseBar(
-            day = anchor,
-            showLunar = showLunar,
-            expanded = expanded,
-            pullProgress = expandController.pullProgress,
-            onToggle = { expandController.toggleManually(!expanded) },
-            onSwipeExpand = { expandController.toggleManually(true) },
-            onSwipeCollapse = { expandController.toggleManually(false) }
-        )
-        LaPlaceDivider()
-
-        DayEventCardsList(
-            day = anchor,
-            now = now,
-            events = selectedEvents,
-            calMap = calMap,
-            hiddenEventsCount = hiddenEventsCount,
-            onShowAllCalendars = onShowAllCalendars,
-            expandController = expandController,
-            onCreateEvent = { onCreateEvent(anchor) },
-            onEditEvent = onEditEvent
-        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            DayEventCardsList(
+                day = anchor,
+                now = now,
+                events = selectedEvents,
+                calMap = calMap,
+                hiddenEventsCount = hiddenEventsCount,
+                onShowAllCalendars = onShowAllCalendars,
+                expandController = expandController,
+                onCreateEvent = { onCreateEvent(anchor) },
+                onEditEvent = onEditEvent
+            )
+        }
     }
 }
 
@@ -1128,150 +1145,199 @@ private fun MonthView(
     onEditEvent: (CalendarEventItem) -> Unit
 ) {
     val tokens = LocalLaPlaceTokens.current
-    val ym = YearMonth.of(anchor.year, anchor.monthValue)
+    val ym = remember(anchor.year, anchor.monthValue) { YearMonth.of(anchor.year, anchor.monthValue) }
     val firstDay = ym.atDay(1)
     val leading = if (weekStartsSunday) firstDay.dayOfWeek.value % 7 else firstDay.dayOfWeek.value - 1
     val totalRows = (leading + ym.lengthOfMonth() + 6) / 7
     val gridStart = firstDay.minusDays(leading.toLong())
-    val cells = (0L until (totalRows * 7).toLong()).map { gridStart.plusDays(it) }
-    val today = LocalDate.now()
+    val cells = remember(ym, weekStartsSunday) {
+        (0L until (totalRows * 7).toLong()).map { gridStart.plusDays(it) }
+    }
+    val dayEventsMap = remember(cells, calendars, events) {
+        cells.associateWith { d -> CalendarEventHelper.eventsOn(d, calendars, events) }
+    }
+    val today = now.toLocalDate()
     val headers = if (weekStartsSunday) {
         listOf("日", "一", "二", "三", "四", "五", "六")
     } else {
         listOf("一", "二", "三", "四", "五", "六", "日")
     }
-    val selectedEvents = CalendarEventHelper.eventsOn(anchor, calendars, events)
+    val selectedEvents = remember(anchor, calendars, events) {
+        CalendarEventHelper.eventsOn(anchor, calendars, events)
+    }
     val expandController = rememberCalendarScrollExpandController(
         expanded = expanded,
         onExpandedChange = onExpandedChange
     )
+    val sheetShape = RoundedCornerShape(bottomStart = LaPlaceRadius.Hero, bottomEnd = LaPlaceRadius.Hero)
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Weekday header always visible above month grid or collapsed single-week strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(tokens.surfaceCard)
-                .padding(horizontal = LaPlaceSpacing.xs, vertical = 2.dp)
-        ) {
-            headers.forEach { h ->
-                Text(
-                    text = h,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textSecondary
-                )
-            }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val monthMetrics = remember(maxHeight, totalRows, showLunar) {
+            CalendarLayoutHelper.computeExpandedMonthMetrics(
+                availableHeightDp = maxHeight.value,
+                rowCount = totalRows,
+                showLunar = showLunar
+            )
         }
 
-        AnimatedContent(
-            targetState = expanded,
-            transitionSpec = {
-                if (tokens.reduceMotion) {
-                    fadeIn(snap()) togetherWith fadeOut(snap())
-                } else {
-                    (expandVertically(tween(200)) + fadeIn(tween(160))) togetherWith
-                        (shrinkVertically(tween(200)) + fadeOut(tween(140)))
-                }
-            },
-            label = "monthOrWeekStrip"
-        ) { isExpanded ->
-            if (isExpanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(tokens.surfaceCard)
-                        .pointerInput(anchor) {
-                            var dx = 0f
-                            var dy = 0f
-                            detectDragGestures(
-                                onDragStart = { dx = 0f; dy = 0f },
-                                onDrag = { _, dragAmount ->
-                                    dx += dragAmount.x
-                                    dy += dragAmount.y
-                                },
-                                onDragEnd = {
-                                    if (abs(dx) > abs(dy) && abs(dx) > 48f) {
-                                        onStepMonth(if (dx < 0f) 1 else -1)
-                                    } else if (dy < -32f && abs(dy) > abs(dx)) {
-                                        expandController.toggleManually(false)
+        Column(modifier = Modifier.fillMaxSize()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = tokens.surfaceCard,
+                shape = sheetShape,
+                border = if (tokens.isEInk) BorderStroke(1.25.dp, tokens.hairline) else null,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Weekday header always visible above month grid or collapsed single-week strip
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .padding(horizontal = LaPlaceSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        headers.forEach { h ->
+                            Text(
+                                text = h,
+                                modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.textSecondary
+                            )
+                        }
+                    }
+
+                    AnimatedContent(
+                        targetState = expanded,
+                        transitionSpec = {
+                            if (tokens.reduceMotion) {
+                                fadeIn(snap()) togetherWith fadeOut(snap())
+                            } else {
+                                (expandVertically(tween(220)) + fadeIn(tween(180))) togetherWith
+                                    (shrinkVertically(tween(220)) + fadeOut(tween(140)))
+                            }
+                        },
+                        label = "monthOrWeekStrip"
+                    ) { isExpanded ->
+                        if (isExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(anchor) {
+                                        var dx = 0f
+                                        var dy = 0f
+                                        detectDragGestures(
+                                            onDragStart = { dx = 0f; dy = 0f },
+                                            onDrag = { _, dragAmount ->
+                                                dx += dragAmount.x
+                                                dy += dragAmount.y
+                                            },
+                                            onDragEnd = {
+                                                if (abs(dx) > abs(dy) && abs(dx) > 48f) {
+                                                    onStepMonth(if (dx < 0f) 1 else -1)
+                                                } else if (dy < -32f && abs(dy) > abs(dx)) {
+                                                    expandController.toggleManually(false)
+                                                }
+                                            }
+                                        )
                                     }
+                                    .padding(
+                                        start = LaPlaceSpacing.sm,
+                                        end = LaPlaceSpacing.sm,
+                                        top = LaPlaceSpacing.xs,
+                                        bottom = 6.dp
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(monthMetrics.rowGapDp.dp)
+                            ) {
+                                val rowHeight = monthMetrics.rowHeightDp.dp
+                                for (row in 0 until totalRows) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(rowHeight),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        for (col in 0 until 7) {
+                                            val d = cells[row * 7 + col]
+                                            val inMonth = d.monthValue == anchor.monthValue
+                                            val isSelected = d == anchor
+                                            val isToday = d == today
+                                            val dayEvs = dayEventsMap[d].orEmpty()
+
+                                            CalendarDayCell(
+                                                day = d,
+                                                inMonth = inMonth,
+                                                isSelected = isSelected,
+                                                isToday = isToday,
+                                                showLunar = showLunar,
+                                                dayEvents = dayEvs,
+                                                calMap = calMap,
+                                                cellHeight = rowHeight,
+                                                onClick = { onSelectDay(d) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            CompactWeekStrip(
+                                anchor = anchor,
+                                today = today,
+                                weekStartsSunday = weekStartsSunday,
+                                showLunar = showLunar,
+                                calendars = calendars,
+                                events = events,
+                                calMap = calMap,
+                                showWeekdayHeader = false,
+                                onSelectDay = onSelectDay,
+                                onStepWeek = onStepWeek,
+                                onSwipeVertical = { dy ->
+                                    if (dy > 28f) expandController.toggleManually(true)
                                 }
                             )
                         }
-                        .padding(horizontal = LaPlaceSpacing.xs, vertical = 2.dp)
-                ) {
-                    for (row in 0 until totalRows) {
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            for (col in 0 until 7) {
-                                val d = cells[row * 7 + col]
-                                val inMonth = d.monthValue == anchor.monthValue
-                                val isSelected = d == anchor
-                                val isToday = d == today
-                                val dayEvs = CalendarEventHelper.eventsOn(d, calendars, events)
+                    }
 
-                                CalendarDayCell(
-                                    day = d,
-                                    inMonth = inMonth,
-                                    isSelected = isSelected,
-                                    isToday = isToday,
-                                    showLunar = showLunar,
-                                    dayEvents = dayEvs,
-                                    calMap = calMap,
-                                    onClick = { onSelectDay(d) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
+                    CalendarCollapseBar(
+                        day = anchor,
+                        showLunar = showLunar,
+                        expanded = expanded,
+                        pullProgress = expandController.pullProgress,
+                        onToggle = { expandController.toggleManually(!expanded) },
+                        onSwipeExpand = { expandController.toggleManually(true) },
+                        onSwipeCollapse = { expandController.toggleManually(false) }
+                    )
                 }
-            } else {
-                CompactWeekStrip(
-                    anchor = anchor,
-                    weekStartsSunday = weekStartsSunday,
-                    showLunar = showLunar,
-                    calendars = calendars,
-                    events = events,
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                DayEventCardsList(
+                    day = anchor,
+                    now = now,
+                    events = selectedEvents,
                     calMap = calMap,
-                    showWeekdayHeader = false,
-                    onSelectDay = onSelectDay,
-                    onStepWeek = onStepWeek,
-                    onSwipeVertical = { dy ->
-                        if (dy > 28f) expandController.toggleManually(true)
-                    }
+                    hiddenEventsCount = hiddenEventsCount,
+                    onShowAllCalendars = onShowAllCalendars,
+                    expandController = expandController,
+                    onCreateEvent = { onCreateEvent(anchor) },
+                    onEditEvent = onEditEvent
                 )
             }
         }
-
-        CalendarCollapseBar(
-            day = anchor,
-            showLunar = showLunar,
-            expanded = expanded,
-            pullProgress = expandController.pullProgress,
-            onToggle = { expandController.toggleManually(!expanded) },
-            onSwipeExpand = { expandController.toggleManually(true) },
-            onSwipeCollapse = { expandController.toggleManually(false) }
-        )
-        LaPlaceDivider()
-
-        DayEventCardsList(
-            day = anchor,
-            now = now,
-            events = selectedEvents,
-            calMap = calMap,
-            hiddenEventsCount = hiddenEventsCount,
-            onShowAllCalendars = onShowAllCalendars,
-            expandController = expandController,
-            onCreateEvent = { onCreateEvent(anchor) },
-            onEditEvent = onEditEvent
-        )
     }
 }
 
 @Composable
 private fun CompactWeekStrip(
     anchor: LocalDate,
+    today: LocalDate = LocalDate.now(),
     weekStartsSunday: Boolean,
     showLunar: Boolean,
     calendars: List<CalendarBookItem>,
@@ -1288,8 +1354,11 @@ private fun CompactWeekStrip(
         val shift = if (weekStartsSunday) -(dow % 7).toLong() else -(dow - 1).toLong()
         anchor.plusDays(shift)
     }
-    val weekDays = (0L..6L).map { startOfWeek.plusDays(it) }
-    val today = LocalDate.now()
+    val weekDays = remember(startOfWeek) { (0L..6L).map { startOfWeek.plusDays(it) } }
+    val weekEventsMap = remember(weekDays, calendars, events) {
+        weekDays.associateWith { d -> CalendarEventHelper.eventsOn(d, calendars, events) }
+    }
+    val cellHeight = if (showLunar) 60.dp else 50.dp
 
     Column(
         modifier = Modifier
@@ -1313,24 +1382,35 @@ private fun CompactWeekStrip(
                     }
                 )
             }
-            .padding(horizontal = LaPlaceSpacing.xs, vertical = 2.dp)
+            .padding(start = LaPlaceSpacing.sm, end = LaPlaceSpacing.sm, top = LaPlaceSpacing.xs, bottom = 6.dp)
     ) {
         if (showWeekdayHeader) {
-            Row(modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .padding(bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 weekDays.forEach { d ->
                     Text(
                         text = DateHelper.weekdayCn(d.dayOfWeek).removePrefix("周"),
                         modifier = Modifier.weight(1f),
                         textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = tokens.textSecondary
                     )
                 }
             }
         }
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cellHeight),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             weekDays.forEach { d ->
-                val dayEvs = CalendarEventHelper.eventsOn(d, calendars, events)
+                val dayEvs = weekEventsMap[d].orEmpty()
                 CalendarDayCell(
                     day = d,
                     inMonth = true,
@@ -1339,6 +1419,7 @@ private fun CompactWeekStrip(
                     showLunar = showLunar,
                     dayEvents = dayEvs,
                     calMap = calMap,
+                    cellHeight = cellHeight,
                     onClick = { onSelectDay(d) },
                     modifier = Modifier.weight(1f)
                 )
@@ -1356,59 +1437,203 @@ private fun CalendarDayCell(
     showLunar: Boolean,
     dayEvents: List<CalendarEventItem>,
     calMap: Map<String, CalendarBookItem>,
+    cellHeight: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalLaPlaceTokens.current
-    Column(
-        modifier = modifier
-            .height(if (showLunar) 44.dp else 36.dp)
-            .padding(1.dp)
-            .clip(RoundedCornerShape(LaPlaceRadius.Chip))
-            .background(
-                when {
-                    isSelected -> tokens.accent
-                    isToday -> tokens.accentContainer
-                    else -> Color.Transparent
+    val isWeekend = day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY
+    val subLabel = remember(day, showLunar, dayEvents, calMap) {
+        ChineseCalendarHelper.resolveDayCellSubLabel(
+            date = day,
+            showLunar = showLunar,
+            dayEvents = dayEvents,
+            calMap = calMap
+        )
+    }
+
+    val isSpacious = cellHeight >= 58.dp
+    val isCompact = cellHeight < 44.dp
+    val showSubLabel = subLabel.text.isNotEmpty() && cellHeight >= 38.dp
+    val pillShape = RoundedCornerShape(LaPlaceRadius.Control)
+    val horizontalInset = if (isSpacious) 3.dp else 2.dp
+    val verticalInset = if (isSpacious) 2.dp else 1.dp
+
+    val pillBackground = when {
+        isSelected -> tokens.accent
+        isToday -> tokens.accentContainer
+        subLabel.holidayBadge == DayHolidayBadge.REST && !tokens.isEInk ->
+            tokens.accent.copy(
+                alpha = if (tokens.isDark) {
+                    if (inMonth) 0.12f else 0.06f
+                } else {
+                    if (inMonth) 0.07f else 0.04f
                 }
             )
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        else -> Color.Transparent
+    }
+    val todayBorder = if (isToday && !isSelected) {
+        BorderStroke(
+            width = if (tokens.isEInk) 1.25.dp else 1.dp,
+            color = tokens.resolveTint(tokens.accent).copy(alpha = if (tokens.isEInk) 1f else 0.42f)
+        )
+    } else {
+        null
+    }
+
+    Box(
+        modifier = modifier
+            .height(cellHeight)
+            .padding(horizontal = horizontalInset, vertical = verticalInset)
+            .clip(pillShape)
+            .background(pillBackground)
+            .then(if (todayBorder != null) Modifier.border(todayBorder, pillShape) else Modifier)
+            .clickable(onClick = onClick)
     ) {
-        Text(
-            text = day.dayOfMonth.toString(),
-            style = MaterialTheme.typography.labelMedium.tabular().copy(
-                fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = when {
+        // Optional subtle corner holiday rest/work marker ("休" / "班")
+        if (subLabel.holidayBadge != DayHolidayBadge.NONE && cellHeight >= 46.dp) {
+            val isRest = subLabel.holidayBadge == DayHolidayBadge.REST
+            val badgeTint = when {
                 isSelected -> tokens.onAccent
-                !inMonth -> tokens.textTertiary.copy(alpha = 0.45f)
-                isToday -> tokens.accent
+                isRest -> tokens.resolveTint(tokens.accent)
+                else -> tokens.resolveTint(tokens.warning)
+            }
+            val badgeBg = when {
+                isSelected -> tokens.onAccent.copy(alpha = 0.22f)
+                !inMonth -> badgeTint.copy(alpha = if (tokens.isDark) 0.14f else 0.10f)
+                else -> badgeTint.copy(alpha = if (tokens.isDark) 0.22f else 0.14f)
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 3.dp, end = 3.dp)
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isRest) "休" else "班",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = if (!inMonth && !isSelected) badgeTint.copy(alpha = 0.55f) else badgeTint
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            val dayNumberStyle = when {
+                isSpacious -> MaterialTheme.typography.titleMedium.tabular().copy(
+                    fontSize = 18.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.SemiBold
+                )
+                isCompact -> MaterialTheme.typography.labelLarge.tabular().copy(
+                    fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.SemiBold
+                )
+                else -> MaterialTheme.typography.bodyLarge.tabular().copy(
+                    fontSize = 16.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.SemiBold
+                )
+            }
+            val dayNumberColor = when {
+                isSelected -> tokens.onAccent
+                !inMonth -> tokens.textTertiary.copy(alpha = if (tokens.isEInk) 0.55f else 0.42f)
+                isToday -> tokens.resolveTint(tokens.accent)
+                isWeekend -> tokens.resolveTint(tokens.accent).copy(
+                    alpha = if (tokens.isEInk) 1f else if (tokens.isDark) 0.92f else 0.88f
+                )
                 else -> tokens.textPrimary
             }
-        )
-        if (showLunar) {
+
             Text(
-                text = DateHelper.chineseLunarDay(day),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-                color = if (isSelected) tokens.onAccent.copy(alpha = 0.85f)
-                else tokens.textSecondary.copy(alpha = if (inMonth) 0.75f else 0.3f)
+                text = day.dayOfMonth.toString(),
+                style = dayNumberStyle,
+                color = dayNumberColor,
+                maxLines = 1
             )
-        }
-        if (dayEvents.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                dayEvents.take(3).forEach { ev ->
-                    val dotColor = if (isSelected) tokens.onAccent
-                    else LPColors.parseHex(calMap[ev.calendar_id]?.color, tokens.accent)
-                    Box(
-                        modifier = Modifier
-                            .size(3.5.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
+
+            if (showSubLabel) {
+                Spacer(modifier = Modifier.height(if (isSpacious) 2.dp else 1.dp))
+                val subColor = when {
+                    isSelected -> tokens.onAccent.copy(alpha = 0.88f)
+                    !inMonth -> tokens.textTertiary.copy(alpha = if (tokens.isEInk) 0.45f else 0.34f)
+                    subLabel.isAccent -> tokens.resolveTint(tokens.accent).copy(
+                        alpha = if (tokens.isEInk) 1f else 0.92f
                     )
+                    else -> tokens.textSecondary.copy(alpha = if (tokens.isDark) 0.82f else 0.78f)
+                }
+                Text(
+                    text = subLabel.text,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = if (isSpacious) 10.5.sp else 9.5.sp,
+                        lineHeight = if (isSpacious) 13.sp else 11.sp,
+                        fontWeight = if (subLabel.isAccent) FontWeight.Medium else FontWeight.Normal,
+                        letterSpacing = 0.sp
+                    ),
+                    color = subColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (!isCompact) {
+                Spacer(modifier = Modifier.height(if (isSpacious) 4.dp else 2.dp))
+                Box(
+                    modifier = Modifier.height(5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (dayEvents.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            dayEvents.take(3).forEach { ev ->
+                                val rawDot = if (isSelected) {
+                                    tokens.onAccent.copy(alpha = 0.88f)
+                                } else {
+                                    tokens.resolveTint(
+                                        LPColors.parseHex(calMap[ev.calendar_id]?.color, tokens.accent)
+                                    )
+                                }
+                                val dotColor = if (!inMonth && !isSelected) rawDot.copy(alpha = 0.40f) else rawDot
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (isSpacious) 4.dp else 3.5.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (dayEvents.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    dayEvents.take(3).forEach { ev ->
+                        val rawDot = if (isSelected) {
+                            tokens.onAccent.copy(alpha = 0.88f)
+                        } else {
+                            tokens.resolveTint(
+                                LPColors.parseHex(calMap[ev.calendar_id]?.color, tokens.accent)
+                            )
+                        }
+                        val dotColor = if (!inMonth && !isSelected) rawDot.copy(alpha = 0.40f) else rawDot
+                        Box(
+                            modifier = Modifier
+                                .size(3.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                    }
                 }
             }
         }
@@ -1432,18 +1657,20 @@ private fun CalendarCollapseBar(
         animationSpec = tween(durationMillis = if (clampedPull > 0f) 40 else 180),
         label = "collapseHandlePull"
     )
-    val handleWidth = (32f + 22f * animatedPull).dp
-    val handleAlpha = 0.40f + 0.45f * animatedPull
+    val handleWidth = (36f + 22f * animatedPull).dp
+    val handleAlpha = 0.36f + 0.50f * animatedPull
     val handleColor = if (animatedPull > 0.08f) {
-        tokens.accent.copy(alpha = handleAlpha)
+        tokens.resolveTint(tokens.accent).copy(alpha = handleAlpha)
     } else {
         tokens.textTertiary.copy(alpha = handleAlpha)
+    }
+    val lunarInfo = remember(day, showLunar) {
+        if (showLunar) DateHelper.chineseCalendarDayInfo(day) else null
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(tokens.surfaceCard)
             .pointerInput(expanded) {
                 var dragAccum = 0f
                 detectVerticalDragGestures(
@@ -1456,29 +1683,59 @@ private fun CalendarCollapseBar(
                 )
             }
             .clickable(onClick = onToggle)
-            .padding(horizontal = LaPlaceSpacing.lg, vertical = 6.dp),
+            .padding(start = LaPlaceSpacing.lg, end = LaPlaceSpacing.lg, top = 4.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LaPlaceSpacing.sm)
+        ) {
+            Text(
+                text = "${day.monthValue}月${day.dayOfMonth}日 ${DateHelper.weekdayCn(day.dayOfWeek)}",
+                style = MaterialTheme.typography.titleSmall.tabular().copy(fontWeight = FontWeight.SemiBold),
+                color = tokens.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (lunarInfo != null) {
+                val highlight = lunarInfo.festival ?: lunarInfo.solarTerm
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
+                ) {
+                    Text(
+                        text = if (highlight != null) {
+                            lunarInfo.lunarFullMonthDayText
+                        } else {
+                            "${lunarInfo.ganZhiYear} · ${lunarInfo.lunarFullMonthDayText}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (highlight != null) {
+                        Text(
+                            text = "· $highlight",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.resolveTint(tokens.accent),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .width(handleWidth)
-                .height(3.dp)
+                .height(3.5.dp)
                 .clip(CircleShape)
                 .background(handleColor)
-        )
-
-        val lunar = if (showLunar) DateHelper.chineseLunarDay(day) else ""
-        Text(
-            text = buildString {
-                append("${day.monthValue}月${day.dayOfMonth}日 ${DateHelper.weekdayCn(day.dayOfWeek)}")
-                if (lunar.isNotBlank()) append(" · $lunar")
-            },
-            style = MaterialTheme.typography.labelLarge.tabular(),
-            color = tokens.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
         )
     }
 }

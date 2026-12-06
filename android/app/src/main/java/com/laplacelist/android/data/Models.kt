@@ -1,14 +1,11 @@
 package com.laplacelist.android.data
 
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 
@@ -308,37 +305,6 @@ data class TaskItem(
 }
 
 @Serializable
-data class FilterCondition(
-    val field: String = "priority",
-    val op: String = "eq",
-    val value: JsonElement? = null
-) {
-    val stringValue: String
-        get() = when (value) {
-            is JsonPrimitive -> value.contentOrNull ?: ""
-            else -> value?.toString() ?: ""
-        }
-
-    val intValue: Int?
-        get() = stringValue.toIntOrNull()
-}
-
-@Serializable
-data class FilterRules(
-    val logic: String = "AND",
-    val conditions: List<FilterCondition> = emptyList()
-)
-
-@Serializable
-data class FilterItem(
-    val id: String,
-    val name: String,
-    val icon: String? = null,
-    val color: String? = null,
-    val rules: FilterRules = FilterRules()
-)
-
-@Serializable
 data class MatrixQuadrants(
     val q1: String = "重要且紧急",
     val q2: String = "重要不紧急",
@@ -485,7 +451,6 @@ data class BootstrapResponse(
     val calendarEvents: List<CalendarEventItem> = emptyList(),
     val calendarSubscriptions: List<CalendarSubscriptionItem> = emptyList(),
     val calendarPresets: List<CalendarPresetItem> = emptyList(),
-    val filters: List<FilterItem> = emptyList(),
     val matrixViews: List<MatrixViewItem> = emptyList(),
     val countdowns: List<CountdownItem> = emptyList(),
     val stickyNotes: List<StickyNoteItem> = emptyList()
@@ -534,19 +499,7 @@ data class ListDistItem(
 )
 
 @Serializable
-data class MedalItem(
-    val id: String,
-    val icon: String = "",
-    val name: String,
-    val desc: String = "",
-    val unlocked: Boolean = false
-)
-
-@Serializable
 data class StatsOverview(
-    val achievementScore: Int = 0,
-    val level: Int = 1,
-    val levelTitle: String = "启程新手",
     val totalTasks: Int = 0,
     val doneTasks: Int = 0,
     val todoTasks: Int? = null,
@@ -555,8 +508,7 @@ data class StatsOverview(
     val calendarEvents: Int? = null,
     val completionRate: Int = 0,
     val dailyTrend: List<DailyTrendItem> = emptyList(),
-    val byList: List<ListDistItem> = emptyList(),
-    val medals: List<MedalItem> = emptyList()
+    val byList: List<ListDistItem> = emptyList()
 )
 
 @Serializable
@@ -586,7 +538,6 @@ data class BackupImportCounts(
     val sections: Int = 0,
     val tags: Int = 0,
     val tasks: Int = 0,
-    val filters: Int = 0,
     val matrixViews: Int = 0,
     val countdowns: Int = 0,
     val stickyNotes: Int = 0,
@@ -613,7 +564,6 @@ data class BackupImportDraft(
     val sectionsCount: Int,
     val tagsCount: Int,
     val tasksCount: Int,
-    val filtersCount: Int,
     val calendarsCount: Int,
     val calendarEventsCount: Int,
     val subscriptionsCount: Int,
@@ -626,7 +576,7 @@ data class BackupImportDraft(
             val format = (root["format"] as? JsonPrimitive)?.contentOrNull
             val knownArrays = listOf(
                 "tasks", "lists", "folders", "calendarEvents", "calendars",
-                "calendarSubscriptions", "tags", "filters", "countdowns", "stickyNotes"
+                "calendarSubscriptions", "tags", "countdowns", "stickyNotes"
             )
             val valid = format == "laplace-list-backup" || knownArrays.any { root[it] is JsonArray }
             if (!valid) return null
@@ -650,7 +600,6 @@ data class BackupImportDraft(
                 sectionsCount = countArr("sections"),
                 tagsCount = countArr("tags"),
                 tasksCount = countArr("tasks"),
-                filtersCount = countArr("filters"),
                 calendarsCount = countArr("calendars"),
                 calendarEventsCount = countArr("calendarEvents", "calendar_events"),
                 subscriptionsCount = countArr("calendarSubscriptions", "calendar_subscriptions"),
@@ -703,7 +652,6 @@ sealed interface TaskScope {
     data object Trash : TaskScope
     data class CustomList(val listId: String) : TaskScope
     data class Tag(val name: String) : TaskScope
-    data class Filter(val filterId: String) : TaskScope
 }
 
 object EventReminderCodec {

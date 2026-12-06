@@ -54,7 +54,6 @@ import com.laplace.ui.theme.tabular
 import com.laplacelist.android.data.AppRepository
 import com.laplacelist.android.data.AppUiState
 import com.laplacelist.android.data.BackupImportDraft
-import com.laplacelist.android.data.FilterItem
 import com.laplacelist.android.data.TagItem
 import com.laplacelist.android.data.TaskListItem
 import kotlinx.coroutines.launch
@@ -69,7 +68,6 @@ fun ListEditorSheet(
     val scope = rememberCoroutineScope()
     var name by remember(editing?.id) { mutableStateOf(editing?.name ?: "") }
     var colorHex by remember(editing?.id) { mutableStateOf(editing?.color ?: "#2E9E83") }
-    var viewMode by remember(editing?.id) { mutableStateOf(if (editing?.view_mode == "kanban") "kanban" else "list") }
 
     LaPlaceModalSheet(onDismissRequest = onDismiss) {
         Column(
@@ -105,12 +103,6 @@ fun ListEditorSheet(
             )
             Text("主题颜色", style = MaterialTheme.typography.labelLarge, color = tokens.textSecondary)
             LaPlaceColorSwatchRow(selectedHex = colorHex, onSelect = { colorHex = it })
-            Text("默认视图", style = MaterialTheme.typography.labelLarge, color = tokens.textSecondary)
-            LaPlaceSegmentedBar(
-                options = listOf("list" to "列表", "kanban" to "看板"),
-                selected = viewMode,
-                onSelect = { viewMode = it }
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,7 +115,7 @@ fun ListEditorSheet(
                     enabled = name.isNotBlank(),
                     onClick = {
                         scope.launch {
-                            repo.saveList(editing?.id, name, colorHex, viewMode = viewMode)
+                            repo.saveList(editing?.id, name, colorHex, viewMode = "list")
                             onDismiss()
                         }
                     },
@@ -190,103 +182,6 @@ fun TagEditorSheet(
                     enabled = name.isNotBlank(),
                     onClick = {
                         scope.launch { repo.saveTag(editing?.id, name, colorHex); onDismiss() }
-                    },
-                    modifier = Modifier.weight(1.3f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun FilterEditorSheet(
-    editing: FilterItem?,
-    repo: AppRepository,
-    uiState: AppUiState,
-    onDismiss: () -> Unit
-) {
-    val tokens = LocalLaPlaceTokens.current
-    val scope = rememberCoroutineScope()
-    var name by remember(editing?.id) { mutableStateOf(editing?.name ?: "") }
-    var colorHex by remember(editing?.id) { mutableStateOf(editing?.color ?: "#8B5CF6") }
-    var logic by remember(editing?.id) { mutableStateOf(editing?.rules?.logic ?: "AND") }
-    var prioMin by remember(editing?.id) {
-        mutableStateOf(editing?.rules?.conditions?.firstOrNull { it.field == "priority" }?.intValue ?: 3)
-    }
-    var tagFilter by remember(editing?.id) {
-        mutableStateOf(editing?.rules?.conditions?.firstOrNull { it.field == "tag" }?.stringValue ?: "")
-    }
-
-    LaPlaceModalSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = LaPlaceSpacing.lg, vertical = LaPlaceSpacing.xs),
-            verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.md)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (editing == null) "新建过滤器" else "编辑过滤器",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = tokens.textPrimary
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                if (editing != null) {
-                    IconButton(onClick = { scope.launch { repo.deleteFilter(editing.id); onDismiss() } }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除过滤器", tint = tokens.danger)
-                    }
-                }
-            }
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("过滤器名称") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            LaPlaceColorSwatchRow(selectedHex = colorHex, onSelect = { colorHex = it })
-            LaPlaceSegmentedBar(
-                options = listOf("AND" to "满足全部", "OR" to "满足任一"),
-                selected = logic,
-                onSelect = { logic = it }
-            )
-
-            Text("最低优先级", style = MaterialTheme.typography.labelLarge, color = tokens.textSecondary)
-            LaPlaceSegmentedBar(
-                options = listOf(0 to "不限", 1 to "低+", 3 to "中+", 5 to "高"),
-                selected = prioMin,
-                onSelect = { prioMin = it }
-            )
-
-            OutlinedTextField(
-                value = tagFilter,
-                onValueChange = { tagFilter = it },
-                label = { Text("包含标签") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = LaPlaceSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(LaPlaceSpacing.md)
-            ) {
-                LaPlaceSecondaryButton(label = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                LaPlacePrimaryButton(
-                    label = "保存",
-                    enabled = name.isNotBlank(),
-                    onClick = {
-                        val conds = mutableListOf<Map<String, Any>>()
-                        if (prioMin > 0) conds.add(mapOf("field" to "priority", "op" to "gte", "value" to prioMin))
-                        if (tagFilter.isNotBlank()) conds.add(mapOf("field" to "tag", "op" to "eq", "value" to tagFilter.trim().trimStart('#')))
-                        val rules = mapOf("logic" to logic, "conditions" to conds)
-                        scope.launch { repo.saveFilter(editing?.id, name, colorHex, rules); onDismiss() }
                     },
                     modifier = Modifier.weight(1.3f)
                 )
@@ -408,9 +303,9 @@ fun BackupImportConfirmSheet(
                     )
                     LaPlaceDivider(modifier = Modifier.padding(vertical = LaPlaceSpacing.xs))
                     Text(
-                        text = "待办：${draft.tasksCount} · 清单/分组：${draft.listsCount}/${draft.sectionsCount}\n" +
+                        text = "待办：${draft.tasksCount} · 清单：${draft.listsCount}\n" +
                             "日历/日程：${draft.calendarsCount}/${draft.calendarEventsCount} · 订阅：${draft.subscriptionsCount}\n" +
-                            "标签/过滤器：${draft.tagsCount}/${draft.filtersCount} · 倒数日/便签：${draft.countdownsCount}/${draft.stickyNotesCount}",
+                            "标签：${draft.tagsCount} · 倒数日/便签：${draft.countdownsCount}/${draft.stickyNotesCount}",
                         style = MaterialTheme.typography.bodySmall.tabular(),
                         color = tokens.textPrimary
                     )

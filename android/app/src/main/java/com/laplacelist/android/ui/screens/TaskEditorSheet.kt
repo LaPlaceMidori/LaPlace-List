@@ -82,8 +82,7 @@ fun TaskEditorSheet(
 ) {
     val tokens = LocalLaPlaceTokens.current
     val scope = rememberCoroutineScope()
-    val lists = uiState.data?.lists.orEmpty()
-    val allSections = uiState.data?.sections.orEmpty()
+    val lists = uiState.data?.lists.orEmpty().filter { it.kind == "task" }
     val allTags = uiState.data?.tags.orEmpty()
 
     var title by remember(task.id) { mutableStateOf(task.title) }
@@ -93,7 +92,6 @@ fun TaskEditorSheet(
     var quadrant by remember(task.id) { mutableStateOf(task.effectiveQuadrant()) }
     var isPinned by remember(task.id) { mutableStateOf(task.is_pinned) }
     var listId by remember(task.id) { mutableStateOf(task.list_id) }
-    var sectionId by remember(task.id) { mutableStateOf(task.section_id) }
 
     val initialKind = remember(task.id) { TaskTimeHelper.classify(task) }
     var timeMode by remember(task.id) {
@@ -129,8 +127,6 @@ fun TaskEditorSheet(
     var showListMenu by remember { mutableStateOf(false) }
     var showRepeatMenu by remember { mutableStateOf(false) }
 
-    val listSections = allSections.filter { it.list_id == listId }
-
     fun saveTask() {
         val clean = title.trim()
         if (clean.isEmpty()) return
@@ -165,7 +161,7 @@ fun TaskEditorSheet(
             "quadrant" to quadrant.rawValue,
             "is_pinned" to isPinned,
             "list_id" to listId,
-            "section_id" to sectionId,
+            "section_id" to null,
             "due_date" to dueVal,
             "start_date" to startVal,
             "is_all_day" to isAllDay,
@@ -346,12 +342,12 @@ fun TaskEditorSheet(
                     DropdownMenu(expanded = showListMenu, onDismissRequest = { showListMenu = false }) {
                         DropdownMenuItem(
                             text = { Text("未归属清单") },
-                            onClick = { listId = null; sectionId = null; showListMenu = false }
+                            onClick = { listId = null; showListMenu = false }
                         )
                         lists.forEach { l ->
                             DropdownMenuItem(
                                 text = { Text(l.name) },
-                                onClick = { listId = l.id; sectionId = null; showListMenu = false }
+                                onClick = { listId = l.id; showListMenu = false }
                             )
                         }
                     }
@@ -389,27 +385,6 @@ fun TaskEditorSheet(
                                 onClick = { repeatType = k; showRepeatMenu = false }
                             )
                         }
-                    }
-                }
-            }
-
-            if (listSections.isNotEmpty()) {
-                Text("分组", style = MaterialTheme.typography.labelLarge, color = tokens.textSecondary)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(LaPlaceSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.sm)
-                ) {
-                    LaPlaceFilterChip(
-                        label = "未分组",
-                        selected = sectionId == null,
-                        onClick = { sectionId = null }
-                    )
-                    listSections.forEach { sec ->
-                        LaPlaceFilterChip(
-                            label = sec.name,
-                            selected = sectionId == sec.id,
-                            onClick = { sectionId = sec.id }
-                        )
                     }
                 }
             }

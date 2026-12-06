@@ -49,9 +49,6 @@ struct LaPlaceListApp: App {
                 Button("新建标签…") { store.showNewTagSheet = true }
                     .disabled(store.activeProfile == nil)
 
-                Button("新建过滤器…") { store.showNewFilterSheet = true }
-                    .disabled(store.activeProfile == nil)
-
                 Divider()
 
                 Button("导出工作区备份 (.json)…") { store.exportBackupToFile() }
@@ -198,13 +195,6 @@ struct RootRouterView: View {
                 .lpAppearance(eInk: false, oled: store.oledTrueDark, accent: store.accentColor)
                 .tint(store.accentColor)
         }
-        .sheet(isPresented: $store.showNewFilterSheet) {
-            FilterEditorSheet(editing: nil)
-                .environmentObject(store)
-                .preferredColorScheme(store.preferredColorScheme)
-                .lpAppearance(eInk: false, oled: store.oledTrueDark, accent: store.accentColor)
-                .tint(store.accentColor)
-        }
         .sheet(item: $store.pendingBackupImport) { draft in
             BackupImportConfirmSheet(draft: draft)
                 .environmentObject(store)
@@ -231,7 +221,7 @@ struct MainShellView: View {
     }
 
     private var selectedInspectableEvent: CalendarEventItem? {
-        guard (store.activeModule == .calendar || (store.activeModule == .list && store.scope == .today)),
+        guard store.activeModule == .calendar,
               let eid = store.selectedEventId else { return nil }
         return (store.data?.calendarEvents ?? []).first(where: { $0.id == eid })
     }
@@ -379,10 +369,8 @@ struct MainShellView: View {
 
     private func triggerQuickNewTask() {
         if store.activeModule == .list {
-            if store.scope == .today || store.scope == .done || store.scope == .trash {
-                let due: String? = store.scope == .today ? DateHelper.todayKey() : nil
-                store.selectedEventId = nil
-                Task { await store.createAndSelectTask(title: "新任务", listId: nil, dueDate: due) }
+            if store.scope == .done || store.scope == .wontdo || store.scope == .trash {
+                Task { await store.createAndSelectTask(title: "新任务", listId: nil, dueDate: nil) }
             } else {
                 store.focusQuickAdd = true
             }
@@ -490,12 +478,10 @@ struct SidebarView: View {
     @AppStorage("sidebar.lists.expanded") private var listsExpanded = true
     @AppStorage("sidebar.tools.expanded") private var toolsExpanded = true
     @AppStorage("sidebar.tags.expanded") private var tagsExpanded = false
-    @AppStorage("sidebar.filters.expanded") private var filtersExpanded = false
 
     @State private var editingList: TaskListItem?
     @State private var deletingList: TaskListItem?
     @State private var editingTag: TagItem?
-    @State private var editingFilter: FilterItem?
     @State private var showFooterSyncPopover = false
 
     private var todo: [TaskItem] {
@@ -509,7 +495,6 @@ struct SidebarView: View {
         let next7 = DateHelper.offsetKey(7)
         let lists = store.data?.lists ?? []
         let tags = store.data?.tags ?? []
-        let filters = store.data?.filters ?? []
 
         let todayTasksCount = todo.filter { TaskTimeHelper.appearsInToday($0) }.count
         let todayActiveEventsCount = CalendarEventHelper.events(
@@ -535,7 +520,7 @@ struct SidebarView: View {
                 LPSidebarRow(
                     "今天",
                     systemImage: "sun.max.fill",
-                    badge: todayTasksCount + todayActiveEventsCount,
+                    badge: todayTasksCount,
                     isSelected: store.sidebarSelection == .scope(.today),
                     iconTint: store.sidebarSelection == .scope(.today) ? nil : LPTheme.warning
                 ) {
@@ -686,56 +671,6 @@ struct SidebarView: View {
                     store.showNewTagSheet = true
                 }
             }
-
-            // 5. Filters
-            Section {
-                if filtersExpanded {
-                    if filters.isEmpty {
-                        Button {
-                            store.showNewFilterSheet = true
-                        } label: {
-                            Text("新建过滤器")
-                                .font(LPTheme.Typography.caption)
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, LPTheme.Space.l)
-                                .padding(.vertical, LPTheme.Space.xs)
-                        }
-                        .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-                    } else {
-                        ForEach(filters) { f in
-                            let active = store.sidebarSelection == .scope(.filter(f.id))
-                            let fltColor = f.color.map { Color(hexString: $0) }
-                            LPSidebarRow(
-                                f.name,
-                                systemImage: "line.3.horizontal.decrease",
-                                isSelected: active,
-                                iconTint: active ? nil : fltColor
-                            ) {
-                                store.sidebarSelection = .scope(.filter(f.id))
-                            }
-                            .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-                            .contextMenu {
-                                Button("编辑过滤器…") { editingFilter = f }
-                                Divider()
-                                Button("删除过滤器", role: .destructive) {
-                                    Task { await store.deleteFilter(f.id) }
-                                }
-                            }
-                        }
-                    }
-                }
-            } header: {
-                LPSidebarGroupHeader(
-                    "过滤器",
-                    count: filters.isEmpty ? nil : filters.count,
-                    isExpanded: $filtersExpanded,
-                    addHelp: "新建过滤器"
-                ) {
-                    filtersExpanded = true
-                    store.showNewFilterSheet = true
-                }
-            }
         }
         .listStyle(.sidebar)
         .listItemTint(.monochrome)
@@ -754,13 +689,6 @@ struct SidebarView: View {
         }
         .sheet(item: $editingTag) { tg in
             TagEditorSheet(editing: tg)
-                .environmentObject(store)
-                .preferredColorScheme(store.preferredColorScheme)
-                .lpAppearance(eInk: false, oled: store.oledTrueDark, accent: store.accentColor)
-                .tint(store.accentColor)
-        }
-        .sheet(item: $editingFilter) { f in
-            FilterEditorSheet(editing: f)
                 .environmentObject(store)
                 .preferredColorScheme(store.preferredColorScheme)
                 .lpAppearance(eInk: false, oled: store.oledTrueDark, accent: store.accentColor)
@@ -913,8 +841,6 @@ struct ListEditorSheet: View {
     @State private var name = ""
     @State private var colorHex = "#2E9E83"
     @State private var symbol = "list.bullet"
-    @State private var kind = "task"
-    @State private var viewMode = "list"
 
     private let colors = LPListTheme.colorHexPalette
     private let symbols = [
@@ -980,21 +906,6 @@ struct ListEditorSheet: View {
                         }
                     }
                 }
-
-                HStack {
-                    Text("默认视图")
-                        .font(LPTheme.Typography.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    LPSegmented(
-                        selection: $viewMode,
-                        options: [
-                            LPSegmentedOption("list", "列表"),
-                            LPSegmentedOption("kanban", "看板"),
-                        ],
-                        fill: false
-                    )
-                }
             }
             .padding(LPTheme.Space.xl)
 
@@ -1017,8 +928,6 @@ struct ListEditorSheet: View {
                 name = l.name
                 colorHex = l.color ?? colorHex
                 symbol = LPListTheme.listSymbol(l)
-                kind = "task"
-                viewMode = l.view_mode == "kanban" ? "kanban" : "list"
             }
         }
     }
@@ -1028,9 +937,9 @@ struct ListEditorSheet: View {
         guard !n.isEmpty else { return }
         Task {
             if let l = editing {
-                await store.updateList(l.id, patch: ["name": n, "color": colorHex, "icon": symbol, "view_mode": viewMode])
+                await store.updateList(l.id, patch: ["name": n, "color": colorHex, "icon": symbol, "view_mode": "list"])
             } else {
-                await store.createList(name: n, symbol: symbol, color: colorHex, kind: "task", viewMode: viewMode)
+                await store.createList(name: n, symbol: symbol, color: colorHex, kind: "task")
             }
         }
         dismiss()
@@ -1117,221 +1026,6 @@ struct TagEditorSheet: View {
             } else {
                 await store.createTag(name: clean, color: color)
             }
-        }
-        dismiss()
-    }
-}
-
-// MARK: - Filter Editor Sheet
-
-struct FilterEditorSheet: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @LPAmbient private var ambient
-    let editing: FilterItem?
-
-    private struct DraftCondition: Identifiable {
-        let id = UUID()
-        var field: String = "priority"
-        var op: String = "gte"
-        var stringVal: String = ""
-        var intVal: Int = 3
-    }
-
-    @State private var name = ""
-    @State private var colorHex = "#2563EB"
-    @State private var logic = "AND"
-    @State private var conditions: [DraftCondition] = [DraftCondition()]
-
-    private let colors = LPListTheme.colorHexPalette
-
-    var body: some View {
-        let taskLists = (store.data?.lists ?? []).filter { $0.kind == "task" }
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: LPTheme.Space.l) {
-                    Text(editing == nil ? "新建过滤器" : "编辑过滤器")
-                        .lpTitle2()
-
-                    LPTextField(placeholder: "过滤器名称", text: $name, symbol: "line.3.horizontal.decrease")
-
-                    HStack {
-                        Text("标识颜色")
-                            .font(LPTheme.Typography.callout)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        HStack(spacing: 6) {
-                            ForEach(colors, id: \.self) { c in
-                                let selected = colorHex.uppercased() == c.uppercased()
-                                Button { colorHex = c } label: {
-                                    ZStack {
-                                        Circle()
-                                            .fill(Color(hexString: c))
-                                            .frame(width: 18, height: 18)
-                                        if selected {
-                                            Circle()
-                                                .strokeBorder(Color(hexString: c), lineWidth: 1.5)
-                                                .frame(width: 24, height: 24)
-                                        }
-                                    }
-                                    .frame(width: 26, height: 26)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    HStack {
-                        Text("匹配逻辑")
-                            .font(LPTheme.Typography.callout)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        LPSegmented(
-                            selection: $logic,
-                            options: [
-                                LPSegmentedOption("AND", "满足全部"),
-                                LPSegmentedOption("OR", "满足任一"),
-                            ],
-                            fill: false
-                        )
-                    }
-
-                    Rectangle().fill(ambient.hairline).frame(height: ambient.hairlineWidth)
-
-                    VStack(alignment: .leading, spacing: LPTheme.Space.m) {
-                        HStack {
-                            Text("过滤规则")
-                                .font(LPTheme.Typography.calloutEmphasis)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            LPActionButton(title: "添加条件", symbol: "plus", kind: .subtle, size: .compact) {
-                                conditions.append(DraftCondition())
-                            }
-                        }
-
-                        ForEach($conditions) { $cond in
-                            HStack(spacing: LPTheme.Space.s) {
-                                LPMenuPicker(
-                                    selection: $cond.field,
-                                    options: [
-                                        .init(value: "priority", label: "优先级"),
-                                        .init(value: "tag", label: "标签包含"),
-                                        .init(value: "list_id", label: "所属清单"),
-                                        .init(value: "status", label: "任务状态"),
-                                    ],
-                                    width: 112,
-                                    height: 32
-                                )
-                                .onChange(of: cond.field) { _, f in
-                                    switch f {
-                                    case "priority": cond.op = "gte"; cond.intVal = 3
-                                    case "status": cond.op = "eq"; cond.stringVal = "todo"
-                                    case "list_id": cond.op = "eq"; cond.stringVal = taskLists.first?.id ?? ""
-                                    default: cond.op = "eq"; cond.stringVal = store.data?.tags.first?.name ?? ""
-                                    }
-                                }
-
-                                switch cond.field {
-                                case "priority":
-                                    LPMenuPicker(
-                                        selection: $cond.op,
-                                        options: [
-                                            .init(value: "gte", label: "≥"),
-                                            .init(value: "eq", label: "="),
-                                        ],
-                                        width: 64,
-                                        height: 32
-                                    )
-                                    LPMenuPicker(
-                                        selection: $cond.intVal,
-                                        options: [
-                                            .init(value: 5, label: "高优先级"),
-                                            .init(value: 3, label: "中优先级"),
-                                            .init(value: 1, label: "低优先级"),
-                                            .init(value: 0, label: "无优先级"),
-                                        ],
-                                        height: 32
-                                    )
-                                case "status":
-                                    LPMenuPicker(
-                                        selection: $cond.stringVal,
-                                        options: [
-                                            .init(value: "todo", label: "待办"),
-                                            .init(value: "done", label: "已完成"),
-                                            .init(value: "wontdo", label: "已放弃"),
-                                        ],
-                                        height: 32
-                                    )
-                                case "list_id":
-                                    LPMenuPicker(
-                                        selection: $cond.stringVal,
-                                        options: [.init(value: "", label: "未归属清单")] + taskLists.map { .init(value: $0.id, label: $0.name) },
-                                        height: 32
-                                    )
-                                default:
-                                    LPTextField(placeholder: "标签名称（不含 #）", text: $cond.stringVal, height: 32)
-                                }
-
-                                if conditions.count > 1 {
-                                    LPIconButton(symbol: "minus.circle", help: "移除条件", size: 28) {
-                                        let cid = cond.id
-                                        conditions.removeAll { $0.id == cid }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(LPTheme.Space.xl)
-            }
-
-            Rectangle().fill(ambient.hairline).frame(height: ambient.hairlineWidth)
-
-            HStack(spacing: LPTheme.Space.s) {
-                Spacer()
-                LPActionButton(title: "取消", kind: .secondary, size: .compact) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                LPActionButton(title: editing == nil ? "创建过滤器" : "保存", kind: .primary, size: .compact, action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || conditions.isEmpty)
-            }
-            .padding(LPTheme.Space.l)
-        }
-        .frame(width: 500, height: 430)
-        .lpCanvasBackground()
-        .onAppear {
-            if let f = editing {
-                name = f.name
-                colorHex = f.color ?? colorHex
-                logic = f.rules?.logic ?? "AND"
-                if let existing = f.rules?.conditions, !existing.isEmpty {
-                    conditions = existing.map { c in
-                        DraftCondition(
-                            field: c.field,
-                            op: c.op,
-                            stringVal: c.value.stringValue,
-                            intVal: c.value.intValue
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private func save() {
-        let clean = name.trimmingCharacters(in: .whitespaces)
-        guard !clean.isEmpty else { return }
-        let condDicts: [[String: Any]] = conditions.map { c in
-            let val: Any = c.field == "priority"
-                ? c.intVal
-                : c.stringVal.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "#", with: "")
-            return ["field": c.field, "op": c.field == "priority" ? c.op : "eq", "value": val]
-        }
-        let rules: [String: Any] = ["logic": logic, "conditions": condDicts]
-        let editId = editing?.id
-        let color = colorHex
-        Task {
-            await store.saveFilter(id: editId, name: clean, color: color, rules: rules)
         }
         dismiss()
     }

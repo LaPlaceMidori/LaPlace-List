@@ -568,10 +568,10 @@ struct BackupImportConfirmSheet: View {
 
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: LPTheme.Space.s) {
                                 statCell(title: "待办任务", value: "\(draft.tasksCount)")
-                                statCell(title: "清单 / 分组", value: "\(draft.listsCount) / \(draft.sectionsCount)")
+                                statCell(title: "清单", value: "\(draft.listsCount)")
                                 statCell(title: "日历 / 日程", value: "\(draft.calendarsCount) / \(draft.calendarEventsCount)")
                                 statCell(title: "节假日订阅", value: "\(draft.subscriptionsCount)")
-                                statCell(title: "标签 / 过滤", value: "\(draft.tagsCount) / \(draft.filtersCount)")
+                                statCell(title: "标签", value: "\(draft.tagsCount)")
                                 statCell(title: "倒数日 / 便签", value: "\(draft.countdownsCount) / \(draft.stickyNotesCount)")
                             }
                         }

@@ -1,6 +1,5 @@
 package com.laplacelist.android.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +17,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,7 +32,6 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Settings
@@ -51,12 +48,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -65,7 +60,6 @@ import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.ViewKanban
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -73,7 +67,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +87,7 @@ import com.laplace.ui.chrome.LaPlaceEmblem
 import com.laplace.ui.chrome.LaPlaceNavDestination
 import com.laplace.ui.chrome.LaPlaceTopBar
 import com.laplace.ui.components.LaPlaceDivider
+import com.laplace.ui.components.LaPlaceModalSheet
 import com.laplace.ui.components.LaPlaceSearchBar
 import com.laplace.ui.components.LocalToastController
 import com.laplace.ui.theme.LaPlaceRadius
@@ -102,7 +96,7 @@ import com.laplace.ui.theme.LocalLaPlaceTokens
 import com.laplace.ui.theme.tabular
 import com.laplacelist.android.data.AppRepository
 import com.laplacelist.android.data.AppUiState
-import com.laplacelist.android.data.FilterItem
+import com.laplacelist.android.data.DateHelper
 import com.laplacelist.android.data.MainModule
 import com.laplacelist.android.data.TagItem
 import com.laplacelist.android.data.TaskListItem
@@ -154,26 +148,29 @@ fun MainShellScreen(
     val tokens = LocalLaPlaceTokens.current
     val toastController = LocalToastController.current
     val scope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val imeVisible = WindowInsets.isImeVisible
 
     var showSearchBar by remember { mutableStateOf(false) }
+    var showScopeSheet by remember { mutableStateOf(false) }
     var showTasksOverflow by remember { mutableStateOf(false) }
     var showBriefing by remember { mutableStateOf(false) }
     var showListSheet by remember { mutableStateOf<Pair<Boolean, TaskListItem?>>(false to null) }
     var showTagSheet by remember { mutableStateOf<Pair<Boolean, TagItem?>>(false to null) }
-    var showFilterSheet by remember { mutableStateOf<Pair<Boolean, FilterItem?>>(false to null) }
     var eventDraft by remember { mutableStateOf<CalendarEventDraft?>(null) }
     var lastWorkspaceModule by remember { mutableStateOf(MainModule.MATRIX) }
 
     val activeTab = uiState.activeModule.toShellTab()
-    val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
     val offlineDotColor: Color? = if (uiState.syncState == "online") null else tokens.warning
 
     LaunchedEffect(uiState.activeModule) {
-        if (uiState.activeModule != MainModule.TASKS && showSearchBar) {
-            showSearchBar = false
-            repo.setSearchText("")
+        if (uiState.activeModule != MainModule.TASKS) {
+            if (showSearchBar) {
+                showSearchBar = false
+                repo.setSearchText("")
+            }
+            if (showScopeSheet) {
+                showScopeSheet = false
+            }
         }
         if (uiState.activeModule.toShellTab() == ShellTab.WORKSPACE) {
             lastWorkspaceModule = uiState.activeModule
@@ -203,7 +200,6 @@ fun MainShellScreen(
         TaskScope.Trash -> "垃圾桶"
         is TaskScope.CustomList -> uiState.data?.lists?.firstOrNull { it.id == sc.listId }?.name ?: "清单"
         is TaskScope.Tag -> "#${sc.name}"
-        is TaskScope.Filter -> uiState.data?.filters?.firstOrNull { it.id == sc.filterId }?.name ?: "过滤器"
     }
 
     val destinations = remember {
@@ -260,27 +256,10 @@ fun MainShellScreen(
         },
         homeId = ShellTab.CALENDAR,
         hideBottomBar = imeVisible,
-        drawerState = drawerState,
-        drawerContent = {
-            SidebarDrawerContent(
-                repo = repo,
-                uiState = uiState,
-                onClose = { scope.launch { drawerState.close() } },
-                onNewList = { showListSheet = true to null },
-                onEditList = { showListSheet = true to it },
-                onNewTag = { showTagSheet = true to null },
-                onEditTag = { showTagSheet = true to it },
-                onNewFilter = { showFilterSheet = true to null },
-                onEditFilter = { showFilterSheet = true to it }
-            )
-        },
         railHeader = {
             Spacer(modifier = Modifier.height(LaPlaceSpacing.sm))
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(LaPlaceRadius.Control))
-                    .clickable(onClick = openDrawer),
+                modifier = Modifier.size(48.dp),
                 contentAlignment = Alignment.Center
             ) {
                 LaPlaceEmblem(
@@ -293,10 +272,6 @@ fun MainShellScreen(
         },
         toastController = toastController
     ) { shellModifier ->
-        BackHandler(enabled = drawerState.isOpen) {
-            scope.launch { drawerState.close() }
-        }
-
         Column(
             modifier = shellModifier
                 .fillMaxSize()
@@ -309,15 +284,6 @@ fun MainShellScreen(
                 LaPlaceTopBar(
                     title = tasksTopTitle,
                     statusDotColor = offlineDotColor,
-                    navigationIcon = {
-                        IconButton(onClick = openDrawer) {
-                            Icon(
-                                imageVector = Icons.Rounded.Menu,
-                                contentDescription = "清单",
-                                tint = tokens.textPrimary
-                            )
-                        }
-                    },
                     titleContent = if (showSearchBar) {
                         {
                             LaPlaceSearchBar(
@@ -325,14 +291,46 @@ fun MainShellScreen(
                                 onQueryChange = { repo.setSearchText(it) },
                                 placeholder = when (uiState.scope) {
                                     TaskScope.Trash -> "搜索垃圾桶"
-                                    TaskScope.Today -> "搜索今日日程与待办"
+                                    TaskScope.Today -> "搜索今日待办"
                                     else -> "搜索任务"
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
                     } else {
-                        null
+                        {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(LaPlaceRadius.Chip))
+                                    .clickable { showScopeSheet = true }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = tasksTopTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = tokens.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (offlineDotColor != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (tokens.isEInk) tokens.textPrimary else offlineDotColor)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "切换任务范围",
+                                    tint = tokens.textSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     },
                     actions = {
                         IconButton(
@@ -391,14 +389,12 @@ fun MainShellScreen(
                 when (activeTab) {
                     ShellTab.TASKS -> TasksScreen(
                         repo = repo,
-                        uiState = uiState,
-                        onEditEvent = { ev -> eventDraft = CalendarEventDraft(editing = ev) }
+                        uiState = uiState
                     )
 
                     ShellTab.CALENDAR -> CalendarScreen(
                         repo = repo,
                         uiState = uiState,
-                        onOpenDrawer = openDrawer,
                         onCreateEvent = { date, hour, allDay ->
                             eventDraft = CalendarEventDraft(
                                 initialDate = date,
@@ -412,13 +408,13 @@ fun MainShellScreen(
                     ShellTab.WORKSPACE -> WorkspaceHubScreen(
                         repo = repo,
                         uiState = uiState,
-                        onOpenDrawer = openDrawer
+                        onNewList = { showListSheet = true to null },
+                        onEditList = { showListSheet = true to it }
                     )
 
                     ShellTab.AI -> AiScreen(
                         repo = repo,
-                        uiState = uiState,
-                        onOpenDrawer = openDrawer
+                        uiState = uiState
                     )
 
                     ShellTab.SETTINGS -> SettingsScreen(repo = repo, uiState = uiState)
@@ -436,14 +432,35 @@ fun MainShellScreen(
         CalendarEventEditorSheet(draft = draft, repo = repo, uiState = uiState, onDismiss = { eventDraft = null })
     }
 
+    if (showScopeSheet) {
+        TaskScopePickerSheet(
+            repo = repo,
+            uiState = uiState,
+            onDismiss = { showScopeSheet = false },
+            onNewList = {
+                showScopeSheet = false
+                showListSheet = true to null
+            },
+            onEditList = {
+                showScopeSheet = false
+                showListSheet = true to it
+            },
+            onNewTag = {
+                showScopeSheet = false
+                showTagSheet = true to null
+            },
+            onEditTag = {
+                showScopeSheet = false
+                showTagSheet = true to it
+            }
+        )
+    }
+
     if (showListSheet.first) {
         ListEditorSheet(editing = showListSheet.second, repo = repo, onDismiss = { showListSheet = false to null })
     }
     if (showTagSheet.first) {
         TagEditorSheet(editing = showTagSheet.second, repo = repo, onDismiss = { showTagSheet = false to null })
-    }
-    if (showFilterSheet.first) {
-        FilterEditorSheet(editing = showFilterSheet.second, repo = repo, uiState = uiState, onDismiss = { showFilterSheet = false to null })
     }
     if (showBriefing) {
         DailyBriefingSheet(repo = repo, onDismiss = { showBriefing = false })
@@ -461,7 +478,8 @@ fun MainShellScreen(
 private fun WorkspaceHubScreen(
     repo: AppRepository,
     uiState: AppUiState,
-    onOpenDrawer: () -> Unit
+    onNewList: () -> Unit,
+    onEditList: (TaskListItem) -> Unit
 ) {
     val tokens = LocalLaPlaceTokens.current
     val activeOption = WORKSPACE_OPTIONS.firstOrNull { it.module == uiState.activeModule }
@@ -476,15 +494,6 @@ private fun WorkspaceHubScreen(
         LaPlaceTopBar(
             title = activeOption.label,
             statusDotColor = if (uiState.syncState == "online") null else tokens.warning,
-            navigationIcon = {
-                IconButton(onClick = onOpenDrawer) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = "清单",
-                        tint = tokens.textPrimary
-                    )
-                }
-            },
             titleContent = {
                 Box {
                     Row(
@@ -561,7 +570,12 @@ private fun WorkspaceHubScreen(
         ) {
             when (activeOption.module) {
                 MainModule.MATRIX -> MatrixScreen(repo, uiState)
-                MainModule.KANBAN -> KanbanScreen(repo, uiState)
+                MainModule.KANBAN -> KanbanScreen(
+                    repo = repo,
+                    uiState = uiState,
+                    onNewList = onNewList,
+                    onEditList = onEditList
+                )
                 MainModule.COUNTDOWN -> CountdownScreen(repo, uiState)
                 MainModule.STICKY -> StickyNotesScreen(repo, uiState)
                 MainModule.STATS -> StatsScreen(repo, uiState)
@@ -572,174 +586,127 @@ private fun WorkspaceHubScreen(
 }
 
 @Composable
-private fun SidebarDrawerContent(
+private fun TaskScopePickerSheet(
     repo: AppRepository,
     uiState: AppUiState,
-    onClose: () -> Unit,
+    onDismiss: () -> Unit,
     onNewList: () -> Unit,
     onEditList: (TaskListItem) -> Unit,
     onNewTag: () -> Unit,
-    onEditTag: (TagItem) -> Unit,
-    onNewFilter: () -> Unit,
-    onEditFilter: (FilterItem) -> Unit
+    onEditTag: (TagItem) -> Unit
 ) {
     val tokens = LocalLaPlaceTokens.current
     val data = uiState.data
     val todo = data?.tasks.orEmpty().filter { it.kind == "task" && it.status == "todo" && it.parent_id == null }
     val todayCount = todo.count { TaskTimeHelper.appearsInToday(it) }
+    val next7Key = DateHelper.offsetKey(7)
+    val next7Count = todo.count {
+        val d = DateHelper.datePart(it.due_date ?: it.start_date)
+        d.isEmpty() || d <= next7Key
+    }
     val lists = data?.lists.orEmpty()
     val tags = data?.tags.orEmpty()
-    val filters = data?.filters.orEmpty()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = LaPlaceSpacing.md, vertical = LaPlaceSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.xs)
+    LaPlaceModalSheet(
+        onDismissRequest = onDismiss,
+        title = "任务范围"
     ) {
-        // Suite Brand Header with LaPlace Master Rosette
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(LaPlaceSpacing.md),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = LaPlaceSpacing.sm, vertical = LaPlaceSpacing.sm)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = LaPlaceSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.xs)
         ) {
-            LaPlaceEmblem(
-                size = 36.dp,
-                showContainer = true,
-                tint = tokens.accent
+            // Smart Views
+            ScopeSectionHeader(title = "智能视图")
+            ScopeItemRow(
+                selectedIcon = Icons.Rounded.WbSunny,
+                unselectedIcon = Icons.Outlined.WbSunny,
+                tint = tokens.warning,
+                label = "今天",
+                count = todayCount,
+                selected = uiState.scope == TaskScope.Today,
+                onClick = { repo.selectScope(TaskScope.Today); onDismiss() }
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "LaPlace List",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = tokens.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            ScopeItemRow(
+                selectedIcon = Icons.Rounded.DateRange,
+                unselectedIcon = Icons.Outlined.DateRange,
+                tint = tokens.danger,
+                label = "最近 7 天",
+                count = next7Count,
+                selected = uiState.scope == TaskScope.Next7,
+                onClick = { repo.selectScope(TaskScope.Next7); onDismiss() }
+            )
+            ScopeItemRow(
+                selectedIcon = Icons.Rounded.Inbox,
+                unselectedIcon = Icons.Outlined.Inbox,
+                tint = tokens.info,
+                label = "全部任务",
+                count = todo.size,
+                selected = uiState.scope == TaskScope.All,
+                onClick = { repo.selectScope(TaskScope.All); onDismiss() }
+            )
+            ScopeItemRow(
+                selectedIcon = Icons.Rounded.TaskAlt,
+                unselectedIcon = Icons.Outlined.TaskAlt,
+                tint = tokens.success,
+                label = "已完成",
+                count = 0,
+                selected = uiState.scope == TaskScope.Done,
+                onClick = { repo.selectScope(TaskScope.Done); onDismiss() }
+            )
+            ScopeItemRow(
+                selectedIcon = Icons.Rounded.Delete,
+                unselectedIcon = Icons.Outlined.DeleteOutline,
+                tint = tokens.textSecondary,
+                label = "垃圾桶",
+                count = data?.deletedTasks?.size ?: 0,
+                selected = uiState.scope == TaskScope.Trash,
+                onClick = { repo.selectScope(TaskScope.Trash); onDismiss() }
+            )
+
+            LaPlaceDivider(modifier = Modifier.padding(vertical = LaPlaceSpacing.xs))
+
+            // Custom Lists
+            ScopeSectionHeader(title = "清单", onAdd = onNewList)
+            lists.forEach { list ->
+                val cnt = todo.count { it.list_id == list.id }
+                ScopeItemRow(
+                    selectedIcon = Icons.AutoMirrored.Rounded.List,
+                    unselectedIcon = Icons.AutoMirrored.Outlined.List,
+                    tint = LPColors.parseHex(list.color, tokens.accent),
+                    label = list.name,
+                    count = cnt,
+                    selected = uiState.scope == TaskScope.CustomList(list.id),
+                    onEdit = { onEditList(list) },
+                    onClick = { repo.selectScope(TaskScope.CustomList(list.id)); onDismiss() }
                 )
-                val profileLabel = uiState.activeProfile?.label.orEmpty()
-                if (profileLabel.isNotBlank()) {
-                    Text(
-                        text = profileLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
+
+            // Tags
+            ScopeSectionHeader(title = "标签", onAdd = onNewTag)
+            tags.forEach { tag ->
+                val cnt = todo.count { it.tags.contains(tag.name) }
+                ScopeItemRow(
+                    selectedIcon = Icons.Rounded.Tag,
+                    unselectedIcon = Icons.Outlined.Tag,
+                    tint = LPColors.parseHex(tag.color, tokens.accent),
+                    label = "#${tag.name}",
+                    count = cnt,
+                    selected = uiState.scope == TaskScope.Tag(tag.name),
+                    onEdit = { onEditTag(tag) },
+                    onClick = { repo.selectScope(TaskScope.Tag(tag.name)); onDismiss() }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(LaPlaceSpacing.md))
         }
-
-        LaPlaceDivider(modifier = Modifier.padding(vertical = LaPlaceSpacing.xs))
-
-        // Smart Views
-        DrawerSectionHeader(title = "智能视图")
-        DrawerItemRow(
-            selectedIcon = Icons.Rounded.WbSunny,
-            unselectedIcon = Icons.Outlined.WbSunny,
-            tint = tokens.warning,
-            label = "今天",
-            count = todayCount,
-            selected = uiState.activeModule == MainModule.TASKS && uiState.scope == TaskScope.Today,
-            onClick = { repo.selectScope(TaskScope.Today); onClose() }
-        )
-        DrawerItemRow(
-            selectedIcon = Icons.Rounded.DateRange,
-            unselectedIcon = Icons.Outlined.DateRange,
-            tint = tokens.danger,
-            label = "最近 7 天",
-            count = 0,
-            selected = uiState.activeModule == MainModule.TASKS && uiState.scope == TaskScope.Next7,
-            onClick = { repo.selectScope(TaskScope.Next7); onClose() }
-        )
-        DrawerItemRow(
-            selectedIcon = Icons.Rounded.Inbox,
-            unselectedIcon = Icons.Outlined.Inbox,
-            tint = tokens.info,
-            label = "全部任务",
-            count = todo.size,
-            selected = uiState.activeModule == MainModule.TASKS && uiState.scope == TaskScope.All,
-            onClick = { repo.selectScope(TaskScope.All); onClose() }
-        )
-        DrawerItemRow(
-            selectedIcon = Icons.Rounded.TaskAlt,
-            unselectedIcon = Icons.Outlined.TaskAlt,
-            tint = tokens.success,
-            label = "已完成",
-            count = 0,
-            selected = uiState.activeModule == MainModule.TASKS && uiState.scope == TaskScope.Done,
-            onClick = { repo.selectScope(TaskScope.Done); onClose() }
-        )
-        DrawerItemRow(
-            selectedIcon = Icons.Rounded.Delete,
-            unselectedIcon = Icons.Outlined.DeleteOutline,
-            tint = tokens.textSecondary,
-            label = "垃圾桶",
-            count = data?.deletedTasks?.size ?: 0,
-            selected = uiState.activeModule == MainModule.TASKS && uiState.scope == TaskScope.Trash,
-            onClick = { repo.selectScope(TaskScope.Trash); onClose() }
-        )
-
-        // Custom Lists
-        DrawerSectionHeader(title = "清单", onAdd = onNewList)
-        lists.forEach { list ->
-            val cnt = todo.count { it.list_id == list.id }
-            val isSelected = uiState.scope == TaskScope.CustomList(list.id) &&
-                (uiState.activeModule == MainModule.TASKS || uiState.activeModule == MainModule.KANBAN)
-            DrawerItemRow(
-                selectedIcon = Icons.AutoMirrored.Rounded.List,
-                unselectedIcon = Icons.AutoMirrored.Outlined.List,
-                tint = LPColors.parseHex(list.color, tokens.accent),
-                label = list.name,
-                count = cnt,
-                selected = isSelected,
-                onEdit = { onEditList(list) },
-                onClick = { repo.selectScope(TaskScope.CustomList(list.id)); onClose() }
-            )
-        }
-
-        // Tags
-        DrawerSectionHeader(title = "标签", onAdd = onNewTag)
-        tags.forEach { tag ->
-            val isSelected = uiState.activeModule == MainModule.TASKS && uiState.scope == TaskScope.Tag(tag.name)
-            DrawerItemRow(
-                selectedIcon = Icons.Rounded.Tag,
-                unselectedIcon = Icons.Outlined.Tag,
-                tint = LPColors.parseHex(tag.color, tokens.accent),
-                label = "#${tag.name}",
-                count = 0,
-                selected = isSelected,
-                onEdit = { onEditTag(tag) },
-                onClick = { repo.selectScope(TaskScope.Tag(tag.name)); onClose() }
-            )
-        }
-
-        // Custom Filters
-        DrawerSectionHeader(title = "过滤器", onAdd = onNewFilter)
-        filters.forEach { flt ->
-            val isSelected = uiState.activeModule == MainModule.TASKS && uiState.scope == TaskScope.Filter(flt.id)
-            DrawerItemRow(
-                selectedIcon = Icons.Rounded.FilterList,
-                unselectedIcon = Icons.Outlined.FilterList,
-                tint = LPColors.parseHex(flt.color, tokens.accent),
-                label = flt.name,
-                count = 0,
-                selected = isSelected,
-                onEdit = { onEditFilter(flt) },
-                onClick = { repo.selectScope(TaskScope.Filter(flt.id)); onClose() }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(LaPlaceSpacing.xl))
     }
 }
 
 @Composable
-private fun DrawerSectionHeader(
+private fun ScopeSectionHeader(
     title: String,
     onAdd: (() -> Unit)? = null
 ) {
@@ -747,7 +714,7 @@ private fun DrawerSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = LaPlaceSpacing.md, end = LaPlaceSpacing.xs, top = LaPlaceSpacing.md, bottom = LaPlaceSpacing.xxs),
+            .padding(start = LaPlaceSpacing.md, end = LaPlaceSpacing.xs, top = LaPlaceSpacing.sm, bottom = LaPlaceSpacing.xxs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -773,7 +740,7 @@ private fun DrawerSectionHeader(
 }
 
 @Composable
-private fun DrawerItemRow(
+private fun ScopeItemRow(
     selectedIcon: ImageVector,
     unselectedIcon: ImageVector,
     tint: Color,

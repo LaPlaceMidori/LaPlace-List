@@ -1,8 +1,6 @@
 package com.laplacelist.android.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +27,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Repeat
@@ -39,7 +36,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -63,22 +59,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.laplace.ui.components.LaPlaceCard
 import com.laplace.ui.components.LaPlaceChip
-import com.laplace.ui.components.LaPlaceDivider
 import com.laplace.ui.components.LaPlaceEmptyState
 import com.laplace.ui.components.LaPlaceFilterChip
-import com.laplace.ui.components.LaPlaceSegmentedBar
 import com.laplace.ui.theme.LaPlaceRadius
 import com.laplace.ui.theme.LaPlaceSpacing
 import com.laplace.ui.theme.LocalLaPlaceTokens
 import com.laplace.ui.theme.tabular
 import com.laplacelist.android.data.AppRepository
 import com.laplacelist.android.data.AppUiState
-import com.laplacelist.android.data.CalendarEventHelper
-import com.laplacelist.android.data.CalendarEventItem
 import com.laplacelist.android.data.DateHelper
-import com.laplacelist.android.data.EventLiveState
-import com.laplacelist.android.data.FilterRules
-import com.laplacelist.android.data.MainModule
 import com.laplacelist.android.data.TaskItem
 import com.laplacelist.android.data.TaskListItem
 import com.laplacelist.android.data.TaskScope
@@ -92,8 +81,7 @@ import java.time.LocalDateTime
 @Composable
 fun TasksScreen(
     repo: AppRepository,
-    uiState: AppUiState,
-    onEditEvent: (CalendarEventItem) -> Unit
+    uiState: AppUiState
 ) {
     val tokens = LocalLaPlaceTokens.current
     val scope = rememberCoroutineScope()
@@ -101,7 +89,6 @@ fun TasksScreen(
     val tasks = data?.tasks.orEmpty().filter { it.kind == "task" }
     val deletedTasks = data?.deletedTasks.orEmpty()
     val lists = data?.lists.orEmpty()
-    val filters = data?.filters.orEmpty()
 
     var quickInput by remember { mutableStateOf("") }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -118,10 +105,6 @@ fun TasksScreen(
     val todayKey = DateHelper.formatYmd(todayDate)
     val next7Key = DateHelper.offsetKey(7, todayDate)
 
-    val activeCustomList = (uiState.scope as? TaskScope.CustomList)?.let { sc ->
-        lists.firstOrNull { it.id == sc.listId }
-    }
-
     val filteredTasks = remember(
         tasks,
         deletedTasks,
@@ -129,7 +112,6 @@ fun TasksScreen(
         uiState.searchText,
         uiState.sortMode,
         uiState.showCompleted,
-        filters,
         nowTick
     ) {
         val base = when (val sc = uiState.scope) {
@@ -146,11 +128,6 @@ fun TasksScreen(
             TaskScope.Trash -> deletedTasks
             is TaskScope.CustomList -> tasks.filter { it.parent_id == null && it.list_id == sc.listId }
             is TaskScope.Tag -> tasks.filter { it.tags.contains(sc.name) }
-            is TaskScope.Filter -> {
-                val flt = filters.firstOrNull { it.id == sc.filterId }
-                if (flt == null) emptyList()
-                else tasks.filter { evaluateFilter(it, flt.rules) }
-            }
         }
 
         val visFiltered = if (uiState.scope == TaskScope.Done || uiState.scope == TaskScope.Trash || uiState.showCompleted) {
@@ -199,85 +176,10 @@ fun TasksScreen(
         }
     }
 
-    val allTodayEvents = remember(data?.calendars, data?.calendarEvents, uiState.scope, uiState.searchText, todayDate) {
-        if (uiState.scope == TaskScope.Today) {
-            val raw = CalendarEventHelper.eventsOn(todayDate, data?.calendars, data?.calendarEvents)
-            val q = uiState.searchText.trim().lowercase()
-            if (q.isEmpty()) raw else raw.filter {
-                it.title.lowercase().contains(q) ||
-                    it.location.lowercase().contains(q) ||
-                    it.notes.lowercase().contains(q)
-            }
-        } else {
-            emptyList()
-        }
-    }
-
-    val todayEvents = remember(allTodayEvents, uiState.showCompleted, todayKey, nowTick) {
-        CalendarEventHelper.filterVisibleTodayEvents(
-            events = allTodayEvents,
-            todayKey = todayKey,
-            now = nowTick,
-            showCompleted = uiState.showCompleted
-        )
-    }
-
     val listMap = remember(lists) { lists.associateBy { it.id } }
-    val calMap = remember(data?.calendars) { CalendarEventHelper.activeCalendars(data?.calendars).associateBy { it.id } }
 
-    val todayPartition = remember(todayDate, todayEvents, calMap, nowTick) {
-        CalendarEventHelper.partitionDaySchedule(
-            day = todayDate,
-            events = todayEvents,
-            calMap = calMap,
-            now = nowTick
-        )
-    }
-
-    // Unified Today stream: [ended normal schedules + completed tasks (grayed at top)] -> [active normal schedules + active tasks]
-    val todayEndedItems: List<Any> = remember(uiState.scope, todayPartition, filteredTasks, uiState.showCompleted) {
-        if (uiState.scope != TaskScope.Today || !uiState.showCompleted) {
-            emptyList()
-        } else {
-            val endedTasks = filteredTasks.filter { it.status != "todo" }
-            val merged = mutableListOf<Pair<Int, Any>>()
-            todayPartition.pastNormal.forEach { ev ->
-                val m = DateHelper.parseHmToMinutes(DateHelper.timePart(ev.start_at)) ?: 0
-                merged.add(m to ev)
-            }
-            endedTasks.forEach { tk ->
-                val m = TaskTimeHelper.todaySlot(tk, nowTick).sortMinutes
-                merged.add(m to tk)
-            }
-            merged.sortedBy { it.first }.map { it.second }
-        }
-    }
-
-    val todayActiveItems: List<Any> = remember(uiState.scope, todayPartition, filteredTasks, nowTick) {
-        if (uiState.scope != TaskScope.Today) {
-            emptyList()
-        } else {
-            val activeTasks = filteredTasks.filter { it.status == "todo" }
-            val merged = mutableListOf<Pair<Int, Any>>()
-            todayPartition.activeNormal.forEach { ev ->
-                val m = DateHelper.parseHmToMinutes(DateHelper.timePart(ev.start_at)) ?: 0
-                merged.add(m to ev)
-            }
-            activeTasks.forEach { tk ->
-                val m = TaskTimeHelper.todaySlot(tk, nowTick).sortMinutes
-                merged.add(m to tk)
-            }
-            merged.sortedBy { it.first }.map { it.second }
-        }
-    }
-
-    val todayFlatStream: List<Any> = remember(todayEndedItems, todayActiveItems) {
-        todayEndedItems + todayActiveItems
-    }
-
-    val firstActiveIndex = remember(uiState.scope, todayEndedItems.size, todayActiveItems.size, filteredTasks) {
+    val firstActiveIndex = remember(uiState.scope, filteredTasks) {
         when (uiState.scope) {
-            TaskScope.Today -> if (todayActiveItems.isNotEmpty()) todayEndedItems.size else 0
             TaskScope.Done, TaskScope.Trash -> 0
             else -> filteredTasks.indexOfFirst { it.status == "todo" }.takeIf { it >= 0 } ?: 0
         }
@@ -285,9 +187,8 @@ fun TasksScreen(
 
     val listState = rememberLazyListState()
     LaunchedEffect(uiState.scope, todayKey, firstActiveIndex, uiState.showCompleted) {
-        val total = if (uiState.scope == TaskScope.Today) todayFlatStream.size else filteredTasks.size
-        if (total > 0) {
-            listState.scrollToItem(firstActiveIndex.coerceIn(0, total - 1))
+        if (filteredTasks.isNotEmpty()) {
+            listState.scrollToItem(firstActiveIndex.coerceIn(0, filteredTasks.size - 1))
         }
     }
 
@@ -296,24 +197,8 @@ fun TasksScreen(
             .fillMaxSize()
             .background(tokens.surfaceCanvas)
     ) {
-        // View mode switcher when browsing a custom list
-        if (activeCustomList != null) {
-            LaPlaceSegmentedBar(
-                options = listOf(
-                    MainModule.TASKS to "列表",
-                    MainModule.KANBAN to "看板"
-                ),
-                selected = uiState.activeModule,
-                onSelect = { m ->
-                    repo.selectModule(m)
-                    scope.launch { repo.updateList(activeCustomList.id, mapOf("view_mode" to m.rawValue)) }
-                },
-                modifier = Modifier.padding(horizontal = LaPlaceSpacing.lg, vertical = LaPlaceSpacing.sm)
-            )
-        }
-
-        // Quick Add Bar (hidden in Today / Done / Trash)
-        if (uiState.scope != TaskScope.Today && uiState.scope != TaskScope.Done && uiState.scope != TaskScope.Trash) {
+        // Quick Add Bar (hidden in Done / Trash)
+        if (uiState.scope != TaskScope.Done && uiState.scope != TaskScope.Trash) {
             LaPlaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -336,7 +221,7 @@ fun TasksScreen(
                         onValueChange = { quickInput = it },
                         placeholder = {
                             Text(
-                                text = "添加任务…",
+                                text = if (uiState.scope == TaskScope.Today) "添加今日任务…" else "添加任务…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tokens.textTertiary,
                                 maxLines = 1,
@@ -358,7 +243,7 @@ fun TasksScreen(
                                 if (txt.isNotEmpty()) {
                                     quickInput = ""
                                     val defList = (uiState.scope as? TaskScope.CustomList)?.listId
-                                    val defDue = if (uiState.scope == TaskScope.Next7) todayKey else null
+                                    val defDue = if (uiState.scope == TaskScope.Today || uiState.scope == TaskScope.Next7) todayKey else null
                                     scope.launch { repo.quickAddTask(txt, defaultListId = defList, defaultDue = defDue) }
                                 }
                             }
@@ -371,7 +256,7 @@ fun TasksScreen(
                                 val txt = quickInput.trim()
                                 quickInput = ""
                                 val defList = (uiState.scope as? TaskScope.CustomList)?.listId
-                                val defDue = if (uiState.scope == TaskScope.Next7) todayKey else null
+                                val defDue = if (uiState.scope == TaskScope.Today || uiState.scope == TaskScope.Next7) todayKey else null
                                 scope.launch { repo.quickAddTask(txt, defaultListId = defList, defaultDue = defDue) }
                             }
                         ) {
@@ -397,7 +282,6 @@ fun TasksScreen(
             Text(
                 text = when (uiState.scope) {
                     TaskScope.Trash -> "${filteredTasks.size} 项已删除"
-                    TaskScope.Today -> "${todayEvents.size} 项日程 · ${filteredTasks.count { it.status == "todo" }} 项待办"
                     TaskScope.Done -> "${filteredTasks.size} 项已完成"
                     else -> "${filteredTasks.count { it.status == "todo" }} 项待办"
                 },
@@ -452,59 +336,6 @@ fun TasksScreen(
             }
         }
 
-        // Pinned top special-date strip in Today scope: ONLY holiday / special calendar events
-        if (uiState.scope == TaskScope.Today && todayPartition.pinnedSpecial.isNotEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = LaPlaceSpacing.lg, vertical = LaPlaceSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.xs)
-            ) {
-                todayPartition.pinnedSpecial.forEach { ev ->
-                    val book = calMap[ev.calendar_id]
-                    val c = LPColors.parseHex(book?.color, tokens.accent)
-                    Surface(
-                        onClick = { onEditEvent(ev) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(LaPlaceRadius.Control),
-                        color = c.copy(alpha = if (tokens.isDark) 0.20f else 0.11f),
-                        border = BorderStroke(0.6.dp, c.copy(alpha = 0.28f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = LaPlaceSpacing.md, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.5.dp)
-                                    .height(18.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(c)
-                            )
-                            Spacer(modifier = Modifier.width(LaPlaceSpacing.sm))
-                            Text(
-                                text = ev.title,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = book?.name?.take(8) ?: book?.effectiveCalendarType?.label ?: "",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.textSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-            LaPlaceDivider()
-        }
-
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -513,122 +344,21 @@ fun TasksScreen(
             contentPadding = PaddingValues(horizontal = LaPlaceSpacing.lg, vertical = LaPlaceSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.sm)
         ) {
-            if (uiState.scope == TaskScope.Today) {
-                if (todayFlatStream.isEmpty() && todayPartition.pinnedSpecial.isEmpty()) {
-                    item(key = "empty") {
-                        val hasHiddenTodayCompleted = !uiState.showCompleted &&
-                            (allTodayEvents.isNotEmpty() || tasks.any {
-                                it.parent_id == null && it.status != "todo" && TaskTimeHelper.appearsInToday(it, nowTick)
-                            })
-                        LaPlaceEmptyState(
-                            icon = Icons.Outlined.WbSunny,
-                            title = if (hasHiddenTodayCompleted) "今日安排已全部完成" else "今天暂无日程与待办",
-                            subtitle = null
-                        )
-                    }
-                } else {
-                    items(
-                        items = todayFlatStream,
-                        key = { item ->
-                            when (item) {
-                                is CalendarEventItem -> "ev_${todayKey}_${item.id}"
-                                is TaskItem -> "tk_${todayKey}_${item.id}"
-                                else -> item.hashCode()
-                            }
-                        }
-                    ) { item ->
-                        when (item) {
-                            is CalendarEventItem -> {
-                                val book = calMap[item.calendar_id]
-                                val live = CalendarEventHelper.liveState(item, todayKey, nowTick)
-                                val isPast = live == EventLiveState.PAST
-                                val isOngoing = live == EventLiveState.ONGOING
-                                val barColor = if (isPast) tokens.textTertiary else LPColors.parseHex(book?.color, tokens.accent)
-
-                                LaPlaceCard(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .alpha(if (isPast) 0.52f else 1f),
-                                    onClick = { onEditEvent(item) },
-                                    contentPadding = PaddingValues(LaPlaceSpacing.md)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(4.dp)
-                                                .height(34.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(barColor)
-                                        )
-                                        Spacer(modifier = Modifier.width(LaPlaceSpacing.md))
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = item.title,
-                                                style = MaterialTheme.typography.bodyLarge.copy(
-                                                    fontWeight = if (isOngoing) FontWeight.SemiBold else FontWeight.Medium
-                                                ),
-                                                color = if (isPast) tokens.textSecondary else tokens.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = buildString {
-                                                    if (isOngoing) append("进行中 · ")
-                                                    append(CalendarEventHelper.timeRangeText(item))
-                                                    if (book != null) append(" · ${book.name}")
-                                                    if (item.location.isNotBlank()) append(" · ${item.location}")
-                                                },
-                                                style = MaterialTheme.typography.bodySmall.tabular(),
-                                                color = if (isOngoing) tokens.accent else tokens.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (!item.repeatRule?.type.isNullOrBlank()) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Repeat,
-                                                contentDescription = "重复",
-                                                modifier = Modifier.size(16.dp),
-                                                tint = tokens.textSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            is TaskItem -> {
-                                TaskRowCard(
-                                    task = item,
-                                    list = item.list_id?.let { listMap[it] },
-                                    isTodayScope = true,
-                                    isTrash = false,
-                                    now = nowTick,
-                                    onToggleDone = {
-                                        val nextStatus = if (item.status == "done") "todo" else "done"
-                                        scope.launch { repo.updateTask(item.id, mapOf("status" to nextStatus)) }
-                                    },
-                                    onClick = { repo.selectTask(item.id) },
-                                    onRestore = { scope.launch { repo.restoreTask(item.id) } },
-                                    onPermanentDelete = { scope.launch { repo.deleteTask(item.id, permanent = true) } }
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (filteredTasks.isEmpty()) {
+            if (filteredTasks.isEmpty()) {
                 item(key = "empty") {
+                    val hasHiddenTodayCompleted = uiState.scope == TaskScope.Today &&
+                        !uiState.showCompleted &&
+                        tasks.any {
+                            it.parent_id == null && it.status != "todo" && TaskTimeHelper.appearsInToday(it, nowTick)
+                        }
                     LaPlaceEmptyState(
                         icon = when (uiState.scope) {
+                            TaskScope.Today -> Icons.Outlined.WbSunny
                             TaskScope.Trash -> Icons.Outlined.DeleteOutline
                             else -> Icons.Outlined.TaskAlt
                         },
                         title = when (uiState.scope) {
+                            TaskScope.Today -> if (hasHiddenTodayCompleted) "今日待办已全部完成" else "今天暂无待办任务"
                             TaskScope.Trash -> "垃圾桶为空"
                             TaskScope.Done -> "暂无已完成任务"
                             else -> "暂无待办任务"
@@ -641,7 +371,7 @@ fun TasksScreen(
                     TaskRowCard(
                         task = task,
                         list = task.list_id?.let { listMap[it] },
-                        isTodayScope = false,
+                        isTodayScope = uiState.scope == TaskScope.Today,
                         isTrash = uiState.scope == TaskScope.Trash,
                         now = nowTick,
                         onToggleDone = {
@@ -811,22 +541,4 @@ private fun TaskRowCard(
             }
         }
     }
-}
-
-private fun evaluateFilter(task: TaskItem, rules: FilterRules): Boolean {
-    if (rules.conditions.isEmpty()) return true
-    val results = rules.conditions.map { cond ->
-        when (cond.field) {
-            "priority" -> {
-                val target = cond.intValue ?: 0
-                if (cond.op == "gte") task.priority >= target else task.priority == target
-            }
-
-            "tag" -> task.tags.any { it.equals(cond.stringValue, ignoreCase = true) }
-            "list_id" -> task.list_id == cond.stringValue
-            "status" -> task.status == cond.stringValue
-            else -> true
-        }
-    }
-    return if (rules.logic.equals("OR", ignoreCase = true)) results.any { it } else results.all { it }
 }

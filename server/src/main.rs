@@ -1571,4 +1571,199 @@ mod tests {
         assert_eq!(mcp_cal_ov["is_visible"], false);
         assert_eq!(ov_cals.iter().find(|c| c["id"] == "cal_default").unwrap()["calendar_type"], "normal");
     }
+
+    #[test]
+    fn test_filters_removed_with_legacy_db_and_backup_compatibility() {
+        use rusqlite::Connection;
+
+        // 1. Existing SQLite DB that already has a legacy `filters` table (even pre-multi-user without user_id)
+        let tmp_path = std::env::temp_dir().join(format!("laplace_legacy_filters_{}.db", db::gen_id("t")));
+        {
+            let legacy = Connection::open(&tmp_path).unwrap();
+            legacy
+                .execute_batch(
+                    "
+                    CREATE TABLE filters (
+                      id TEXT PRIMARY KEY,
+                      name TEXT NOT NULL,
+                      icon TEXT DEFAULT 'line.3.horizontal.decrease',
+                      color TEXT DEFAULT '#4772FA',
+                      rules_json TEXT NOT NULL,
+                      sort_order INTEGER NOT NULL DEFAULT 0,
+                      created_at TEXT NOT NULL,
+                      updated_at TEXT NOT NULL
+                    );
+                    INSERT INTO filters (id, name, rules_json, created_at, updated_at)
+                      VALUES ('flt_legacy_1', '高优紧急', '{\"logic\":\"AND\",\"conditions\":[]}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                    ",
+                )
+                .unwrap();
+        }
+
+        let db = Db::open(&tmp_path).unwrap();
+        let mut cfg = Config::load();
+        cfg.env_api_key = "lp_live_no_filters_key".into();
+        let key = db.ensure_master_key(&cfg);
+        db.seed_initial_data();
+        db.seed_initial_data(); // idempotency check
+        let state = Arc::new(AppState {
+            db,
+            ws: WsHub::new(),
+        });
+        let q = HashMap::new();
+        let hdr = make_auth_headers(&key);
+
+        // 2. /api/v1/filters endpoints must be gone (404)
+        assert_eq!(
+            route_request("POST", "/api/v1/filters", &q, &hdr, br#"{"name":"x"}"#, &state).status,
+            404
+        );
+        assert_eq!(
+            route_request("PATCH", "/api/v1/filters/flt_legacy_1", &q, &hdr, br#"{"name":"y"}"#, &state).status,
+            404
+        );
+        assert_eq!(
+            route_request("DELETE", "/api/v1/filters/flt_legacy_1", &q, &hdr, b"", &state).status,
+            404
+        );
+
+        // 3. Lists & Tags still work 100%, and /api/v1/bootstrap excludes `filters`
+        assert_eq!(
+            route_request("POST", "/api/v1/lists", &q, &hdr, r##"{"name":"工作清单","color":"#3B82F6"}"##.as_bytes(), &state).status,
+            201
+        );
+        assert_eq!(
+            route_request("POST", "/api/v1/tags", &q, &hdr, r##"{"name":"重要","color":"#EF4444"}"##.as_bytes(), &state).status,
+            201
+        );
+        let boot: Value = serde_json::from_slice(
+            &route_request("GET", "/api/v1/bootstrap", &q, &hdr, b"", &state).body,
+        )
+        .unwrap();
+        assert!(boot.as_object().unwrap().get("filters").is_none());
+        assert_eq!(boot["lists"].as_array().unwrap().len(), 1);
+        assert_eq!(boot["tags"].as_array().unwrap().len(), 1);
+
+        // 4. MCP manifest, initialize, overview & manage_tags (zero filter references; tags intact)
+        let init_rpc = handle_mcp_rpc(&state.db, &state.ws, ADMIN_USER_ID, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
+        assert!(!init_rpc["result"]["instructions"].as_str().unwrap().contains("过滤器"));
+
+        let tools_rpc = handle_mcp_rpc(&state.db, &state.ws, ADMIN_USER_ID, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        let tools = tools_rpc["result"]["tools"].as_array().unwrap();
+        assert!(!tools.iter().any(|t| t["name"] == "manage_tags_and_filters"));
+        let tag_tool = tools.iter().find(|t| t["name"] == "manage_tags").expect("manage_tags tool must exist");
+        let tag_actions = tag_tool["inputSchema"]["properties"]["action"]["enum"].as_array().unwrap();
+        assert_eq!(tag_actions.len(), 3);
+        assert!(!tag_actions.iter().any(|a| a.as_str().unwrap().contains("filter")));
+
+        let ov_rpc = handle_mcp_rpc(
+            &state.db,
+            &state.ws,
+            ADMIN_USER_ID,
+            &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_workspace_overview", "arguments": {}}}),
+        );
+        let ov: Value = serde_json::from_str(ov_rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(ov.as_object().unwrap().get("filters").is_none());
+        assert_eq!(ov["tags"].as_array().unwrap().len(), 1);
+
+        let create_tag_rpc = handle_mcp_rpc(
+            &state.db,
+            &state.ws,
+            ADMIN_USER_ID,
+            &json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "manage_tags", "arguments": {"action": "create_tag", "name": "MCP标签"}}}),
+        );
+        assert_eq!(create_tag_rpc["result"]["isError"], false);
+        let legacy_filter_rpc = handle_mcp_rpc(
+            &state.db,
+            &state.ws,
+            ADMIN_USER_ID,
+            &json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "manage_tags", "arguments": {"action": "create_filter", "name": "禁止"}}}),
+        );
+        assert_eq!(legacy_filter_rpc["result"]["isError"], true);
+
+        // 5. User creation & deletion succeeds safely even with legacy `filters` table present
+        let u_res = route_request("POST", "/api/v1/admin/users", &q, &hdr, r#"{"name":"临时用户"}"#.as_bytes(), &state);
+        assert_eq!(u_res.status, 201);
+        let uid = serde_json::from_slice::<Value>(&u_res.body).unwrap()["user_id"].as_str().unwrap().to_string();
+        assert_eq!(
+            route_request("DELETE", &format!("/api/v1/admin/users/{}", uid), &q, &hdr, b"", &state).status,
+            200
+        );
+
+        // 6. Backup export omits `filters`, and importing a legacy backup JSON containing `"filters"` succeeds cleanly in both merge & replace modes
+        let exp_res = route_request("GET", "/api/v1/backup/export", &q, &hdr, b"", &state);
+        assert_eq!(exp_res.status, 200);
+        let mut exp_json: Value = serde_json::from_slice(&exp_res.body).unwrap();
+        assert!(exp_json.as_object().unwrap().get("filters").is_none());
+        assert!(exp_json["counts"].as_object().unwrap().get("filters").is_none());
+
+        // Inject legacy `"filters"` key into backup JSON and import into a fresh DB (which has NO `filters` table)
+        exp_json["filters"] = json!([{
+            "id": "flt_old_1",
+            "name": "旧版过滤器",
+            "color": "#4772FA",
+            "rules": {"logic": "AND", "conditions": [{"field": "priority", "op": "gte", "value": 3}]}
+        }]);
+        exp_json["counts"]["filters"] = json!(1);
+
+        let mut cfg_b = Config::load();
+        cfg_b.env_api_key = "lp_live_fresh_target_key".into();
+        let db_b = Db::open_memory().unwrap();
+        let key_b = db_b.ensure_master_key(&cfg_b);
+        db_b.seed_initial_data();
+        let srv_b = Arc::new(AppState { db: db_b, ws: WsHub::new() });
+        let hdr_b = make_auth_headers(&key_b);
+
+        let mut q_merge = HashMap::new();
+        q_merge.insert("mode".into(), "merge".into());
+        let imp_merge = route_request(
+            "POST",
+            "/api/v1/backup/import",
+            &q_merge,
+            &hdr_b,
+            serde_json::to_vec(&exp_json).unwrap().as_slice(),
+            &srv_b,
+        );
+        assert_eq!(imp_merge.status, 200);
+        let imp_merge_val: Value = serde_json::from_slice(&imp_merge.body).unwrap();
+        assert!(imp_merge_val["imported"].as_object().unwrap().get("filters").is_none());
+
+        let mut q_replace = HashMap::new();
+        q_replace.insert("mode".into(), "replace".into());
+        let imp_replace = route_request(
+            "POST",
+            "/api/v1/backup/import",
+            &q_replace,
+            &hdr_b,
+            serde_json::to_vec(&exp_json).unwrap().as_slice(),
+            &srv_b,
+        );
+        assert_eq!(imp_replace.status, 200);
+        let imp_replace_val: Value = serde_json::from_slice(&imp_replace.body).unwrap();
+        assert!(imp_replace_val["imported"].as_object().unwrap().get("filters").is_none());
+
+        // Even a legacy payload containing ONLY `"filters"` is accepted gracefully without error
+        let imp_filters_only = route_request(
+            "POST",
+            "/api/v1/backup/import",
+            &q_merge,
+            &hdr_b,
+            r#"{"filters":[{"id":"flt_only","name":"仅过滤器"}]}"#.as_bytes(),
+            &srv_b,
+        );
+        assert_eq!(imp_filters_only.status, 200);
+
+        let boot_b: Value = serde_json::from_slice(
+            &route_request("GET", "/api/v1/bootstrap", &q, &hdr_b, b"", &srv_b).body,
+        )
+        .unwrap();
+        assert!(boot_b.as_object().unwrap().get("filters").is_none());
+        assert_eq!(boot_b["lists"].as_array().unwrap().len(), 1);
+        assert_eq!(boot_b["tags"].as_array().unwrap().len(), 2); // "重要" + "MCP标签"
+
+        drop(state);
+        let _ = std::fs::remove_file(&tmp_path);
+        let _ = std::fs::remove_file(format!("{}-wal", tmp_path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", tmp_path.display()));
+    }
 }

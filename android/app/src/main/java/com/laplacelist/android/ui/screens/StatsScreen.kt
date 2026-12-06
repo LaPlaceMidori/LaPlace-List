@@ -2,7 +2,6 @@ package com.laplacelist.android.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,19 +9,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PendingActions
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,8 +29,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.laplace.ui.components.LaPlaceCard
@@ -102,31 +95,6 @@ fun StatsScreen(
                 isLoading = loading
             )
         } else {
-            // Level progress card
-            LaPlaceCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "等级 ${s.level} · ${s.levelTitle}",
-                        style = MaterialTheme.typography.titleMedium.tabular().copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${s.achievementScore} 积分",
-                        style = MaterialTheme.typography.labelLarge.tabular(),
-                        color = tokens.accent
-                    )
-                }
-                Spacer(modifier = Modifier.height(LaPlaceSpacing.md))
-                LaPlaceProgressBar(
-                    progress = (s.achievementScore % 500) / 500f,
-                    height = 6.dp
-                )
-            }
-
             // 2x2 Bento KPI metrics via shared LaPlaceStatsKit
             val chartColors = LaPlacePalettes.chartCategoricalColors
             Row(
@@ -229,63 +197,6 @@ fun StatsScreen(
                                 style = MaterialTheme.typography.labelMedium.tabular(),
                                 color = tokens.textSecondary
                             )
-                        }
-                    }
-                }
-            }
-
-            // Medals
-            LaPlaceCard(modifier = Modifier.fillMaxWidth()) {
-                LaPlaceSectionHeader(
-                    title = "成就勋章",
-                    trailing = {
-                        Text(
-                            text = "${s.medals.count { it.unlocked }}/${s.medals.size}",
-                            style = MaterialTheme.typography.labelMedium.tabular(),
-                            color = tokens.textSecondary
-                        )
-                    }
-                )
-                Spacer(modifier = Modifier.height(LaPlaceSpacing.md))
-                s.medals.chunked(3).forEach { row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = LaPlaceSpacing.xs),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        row.forEach { medal ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (medal.unlocked) tokens.accentContainer else tokens.surfaceInset
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.EmojiEvents,
-                                        contentDescription = medal.name,
-                                        tint = if (medal.unlocked) tokens.accent else tokens.textTertiary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(LaPlaceSpacing.xs))
-                                Text(
-                                    text = medal.name,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (medal.unlocked) FontWeight.SemiBold else FontWeight.Normal
-                                    ),
-                                    color = if (medal.unlocked) tokens.textPrimary else tokens.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                     }
                 }

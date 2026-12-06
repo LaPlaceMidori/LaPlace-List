@@ -343,17 +343,6 @@ impl Db {
             CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
             CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
 
-            CREATE TABLE IF NOT EXISTS filters (
-              id TEXT PRIMARY KEY,
-              user_id TEXT NOT NULL DEFAULT 'usr_admin',
-              name TEXT NOT NULL,
-              icon TEXT DEFAULT 'line.3.horizontal.decrease',
-              color TEXT DEFAULT '#4772FA',
-              rules_json TEXT NOT NULL,
-              sort_order INTEGER NOT NULL DEFAULT 0,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS matrix_views (
               id TEXT PRIMARY KEY,
               user_id TEXT NOT NULL DEFAULT 'usr_admin',
@@ -902,7 +891,6 @@ impl Db {
             tx.execute("DELETE FROM sticky_notes WHERE user_id = ?1", params![target_uid])?;
             tx.execute("DELETE FROM countdowns WHERE user_id = ?1", params![target_uid])?;
             tx.execute("DELETE FROM matrix_views WHERE user_id = ?1", params![target_uid])?;
-            tx.execute("DELETE FROM filters WHERE user_id = ?1", params![target_uid])?;
             tx.execute("DELETE FROM tasks WHERE user_id = ?1", params![target_uid])?;
             tx.execute("DELETE FROM sections WHERE user_id = ?1", params![target_uid])?;
             tx.execute("DELETE FROM lists WHERE user_id = ?1", params![target_uid])?;
@@ -1118,7 +1106,6 @@ impl Db {
             "ALTER TABLE tags ADD COLUMN user_id TEXT NOT NULL DEFAULT 'usr_admin'",
             "ALTER TABLE tasks ADD COLUMN user_id TEXT NOT NULL DEFAULT 'usr_admin'",
             "ALTER TABLE tasks ADD COLUMN quadrant TEXT",
-            "ALTER TABLE filters ADD COLUMN user_id TEXT NOT NULL DEFAULT 'usr_admin'",
             "ALTER TABLE matrix_views ADD COLUMN user_id TEXT NOT NULL DEFAULT 'usr_admin'",
             "ALTER TABLE countdowns ADD COLUMN user_id TEXT NOT NULL DEFAULT 'usr_admin'",
             "ALTER TABLE sticky_notes ADD COLUMN user_id TEXT NOT NULL DEFAULT 'usr_admin'",
@@ -1207,7 +1194,6 @@ impl Db {
             CREATE INDEX IF NOT EXISTS idx_sections_user ON sections(user_id);
             CREATE INDEX IF NOT EXISTS idx_tags_user ON tags(user_id);
             CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id);
-            CREATE INDEX IF NOT EXISTS idx_filters_user ON filters(user_id);
             CREATE INDEX IF NOT EXISTS idx_matrix_views_user ON matrix_views(user_id);
             CREATE INDEX IF NOT EXISTS idx_countdowns_user ON countdowns(user_id);
             CREATE INDEX IF NOT EXISTS idx_sticky_notes_user ON sticky_notes(user_id);
