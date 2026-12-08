@@ -12,8 +12,10 @@ import java.util.UUID
  */
 class LocalStateStore(context: Context) {
     private val baseDir: File = File(context.applicationContext.filesDir, "laplace_state").apply { mkdirs() }
+    private val localOnlyAiDir: File = File(context.applicationContext.noBackupFilesDir, "laplace_local_ai").apply { mkdirs() }
     private val profilesFile = File(baseDir, "profiles.json")
     private val aiConfigFile = File(baseDir, "ai_config.json")
+    private val aiChatHistoryFile = File(localOnlyAiDir, "ai_chat_history.json")
     private val snapshotFile = File(baseDir, "snapshot_cache.json")
     private val firedRemindersFile = File(baseDir, "fired_reminders.json")
     private val daemonHeartbeatFile = File(baseDir, "daemon_heartbeat.txt")
@@ -21,14 +23,40 @@ class LocalStateStore(context: Context) {
 
     private val lock = Any()
 
-    private fun writeAtomic(file: File, text: String) {
-        synchronized(lock) {
+    companion object {
+        internal fun writeAtomicToFile(file: File, text: String) {
+            file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.tmp")
             tmp.writeText(text, Charsets.UTF_8)
             if (!tmp.renameTo(file)) {
                 file.writeText(text, Charsets.UTF_8)
                 tmp.delete()
             }
+        }
+
+        fun readAiChatHistoryFromFile(file: File): LocalAiChatHistory {
+            if (!file.exists()) return LocalAiChatHistory()
+            val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return LocalAiChatHistory()
+            return runCatching { AppJson.decodeFromString<LocalAiChatHistory>(raw) }
+                .getOrDefault(LocalAiChatHistory())
+        }
+
+        fun writeAiChatHistoryToFile(file: File, history: LocalAiChatHistory) {
+            if (history.messages.isEmpty() && history.wireMessages.isEmpty()) {
+                deleteAiChatHistoryFile(file)
+                return
+            }
+            runCatching { writeAtomicToFile(file, AppJson.encodeToString(history)) }
+        }
+
+        fun deleteAiChatHistoryFile(file: File): Boolean {
+            return if (file.exists()) runCatching { file.delete() }.getOrDefault(false) else true
+        }
+    }
+
+    private fun writeAtomic(file: File, text: String) {
+        synchronized(lock) {
+            writeAtomicToFile(file, text)
         }
     }
 
@@ -59,6 +87,20 @@ class LocalStateStore(context: Context) {
 
     fun saveAiConfig(cfg: LocalAiConfig) {
         runCatching { writeAtomic(aiConfigFile, AppJson.encodeToString(cfg)) }
+    }
+
+    fun loadAiChatHistory(): LocalAiChatHistory = synchronized(lock) {
+        readAiChatHistoryFromFile(aiChatHistoryFile)
+    }
+
+    fun saveAiChatHistory(history: LocalAiChatHistory) = synchronized(lock) {
+        writeAiChatHistoryToFile(aiChatHistoryFile, history)
+    }
+
+    fun clearAiChatHistory() {
+        synchronized(lock) {
+            deleteAiChatHistoryFile(aiChatHistoryFile)
+        }
     }
 
     fun loadCachedSnapshot(): BootstrapResponse? {

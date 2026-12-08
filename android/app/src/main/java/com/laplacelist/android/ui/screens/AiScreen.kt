@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,11 +25,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -46,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import com.laplace.ui.chrome.LaPlaceTopBar
 import com.laplace.ui.components.LaPlaceCard
 import com.laplace.ui.components.LaPlaceChip
+import com.laplace.ui.components.LaPlaceConfirmDialog
+import com.laplace.ui.components.LaPlaceDivider
 import com.laplace.ui.components.LaPlaceFilterChip
 import com.laplace.ui.components.LaPlaceListRow
 import com.laplace.ui.components.LaPlaceModalSheet
@@ -76,6 +84,7 @@ import com.laplace.ui.patterns.LaPlaceAIEmptyGreeting
 import com.laplace.ui.patterns.LaPlaceAIReasoningDisclosure
 import com.laplace.ui.patterns.LaPlaceAISuggestion
 import com.laplace.ui.patterns.LaPlaceAIUserBubble
+import com.laplace.ui.patterns.LaPlaceMarkdownContent
 import com.laplace.ui.theme.LaPlaceRadius
 import com.laplace.ui.theme.LaPlaceSpacing
 import com.laplace.ui.theme.LocalLaPlaceTokens
@@ -92,20 +101,6 @@ import com.laplacelist.android.data.TaskListItem
 import com.laplacelist.android.data.TaskQuadrant
 import com.laplacelist.android.ui.theme.LPColors
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import java.util.UUID
-
-private data class AiChatMsg(
-    val id: String = UUID.randomUUID().toString(),
-    val role: String, // "user" | "assistant"
-    val text: String,
-    val reasoning: String? = null,
-    val executedActions: List<String> = emptyList(),
-    val missingAttributes: AiMissingAttributesPrompt? = null,
-    val missingCalendarAttributes: AiMissingCalendarAttributesPrompt? = null,
-    val submittedAttributesSummary: String? = null,
-    val isError: Boolean = false
-)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -114,17 +109,21 @@ fun AiScreen(
     uiState: AppUiState
 ) {
     val tokens = LocalLaPlaceTokens.current
-    val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
     val aiCfg = uiState.aiConfig
     val isReady = aiCfg.isReady
-    val listState = rememberLazyListState()
+    val messages = uiState.aiChatMessages
+    val busy = uiState.aiChatBusy
+    val input = uiState.aiDraftInput
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (messages.size + (if (busy) 1 else 0) - 1).coerceAtLeast(0)
+    )
     val imeVisible = WindowInsets.isImeVisible
+    val showTopHairline by remember { derivedStateOf { listState.canScrollBackward } }
+    val showBottomHairline by remember { derivedStateOf { listState.canScrollForward } }
 
-    var messages by remember { mutableStateOf<List<AiChatMsg>>(emptyList()) }
-    var sessionWireMessages by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var input by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
     var showConfigSheet by remember { mutableStateOf(false) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     val quickSuggestions = remember {
         listOf(
@@ -155,58 +154,11 @@ fun AiScreen(
         )
     }
 
-    fun resetConversation() {
-        messages = emptyList()
-        sessionWireMessages = emptyList()
-    }
-
     LaunchedEffect(messages.size, busy, imeVisible) {
-        val total = listState.layoutInfo.totalItemsCount
-        if (total > 0) {
-            listState.animateScrollToItem(total - 1)
-        }
-    }
-
-    fun dispatchUserMessage(displayText: String, wireText: String) {
-        val cleanWire = wireText.trim()
-        val api = repo.api ?: return
-        if (cleanWire.isEmpty() || busy) return
-        val currentWire = sessionWireMessages
-        messages = messages + AiChatMsg(role = "user", text = displayText.trim())
-        busy = true
-
-        scope.launch {
-            try {
-                // Silent background MCP mounting (hidden from UI)
-                if (uiState.mcpTools.isEmpty()) repo.mountServerMcp()
-                val res = LocalAiService.runAgentTurn(
-                    sessionWireMessages = currentWire,
-                    userMessage = cleanWire,
-                    aiConfig = repo.state.value.aiConfig,
-                    api = api,
-                    snapshot = repo.state.value.data,
-                    mcpTools = repo.state.value.mcpTools
-                )
-                sessionWireMessages = res.updatedWireMessages
-                if (res.didMutateServer) {
-                    repo.refresh(minSeq = res.latestSyncSeq)
-                }
-                messages = messages + AiChatMsg(
-                    role = "assistant",
-                    text = res.reply,
-                    reasoning = res.reasoning,
-                    executedActions = res.executedActions,
-                    missingAttributes = res.missingAttributes,
-                    missingCalendarAttributes = res.missingCalendarAttributes
-                )
-            } catch (e: Exception) {
-                messages = messages + AiChatMsg(
-                    role = "assistant",
-                    text = "请求失败：${e.message}",
-                    isError = true
-                )
-            } finally {
-                busy = false
+        if (messages.isNotEmpty()) {
+            val targetIndex = messages.size + (if (busy) 1 else 0) - 1
+            if (targetIndex >= 0) {
+                listState.animateScrollToItem(targetIndex)
             }
         }
     }
@@ -214,16 +166,16 @@ fun AiScreen(
     fun send(promptText: String = input) {
         val clean = promptText.trim()
         if (clean.isEmpty() || busy) return
-        input = ""
-        dispatchUserMessage(displayText = clean, wireText = clean)
+        if (promptText == input) {
+            repo.setAiDraftInput("")
+        }
+        repo.dispatchAiMessage(displayText = clean, wireText = clean)
     }
 
     fun submitMissingAttributes(msgId: String, summary: String, followUpPrompt: String) {
         if (busy) return
-        messages = messages.map { m ->
-            if (m.id == msgId) m.copy(submittedAttributesSummary = summary) else m
-        }
-        dispatchUserMessage(displayText = summary, wireText = followUpPrompt)
+        repo.markAiMissingAttributesSubmitted(msgId, summary)
+        repo.dispatchAiMessage(displayText = summary, wireText = followUpPrompt)
     }
 
     Column(
@@ -244,14 +196,14 @@ fun AiScreen(
                             tint = tokens.textPrimary
                         )
                     }
-                    if (messages.isNotEmpty()) {
-                        IconButton(onClick = { resetConversation() }) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "清空对话",
-                                tint = tokens.textPrimary
-                            )
-                        }
+                }
+                if (messages.isNotEmpty()) {
+                    IconButton(onClick = { showClearConfirmDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "清空对话",
+                            tint = tokens.textPrimary
+                        )
                     }
                 }
             }
@@ -281,17 +233,33 @@ fun AiScreen(
                     )
                 }
             } else {
+                if (showTopHairline) {
+                    LaPlaceDivider(
+                        color = tokens.hairline.copy(alpha = if (tokens.isEInk) 1f else 0.65f)
+                    )
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = LaPlaceSpacing.lg, vertical = LaPlaceSpacing.md),
+                    contentPadding = PaddingValues(
+                        start = LaPlaceSpacing.lg,
+                        end = LaPlaceSpacing.lg,
+                        top = LaPlaceSpacing.md,
+                        bottom = LaPlaceSpacing.xl
+                    ),
                     verticalArrangement = Arrangement.spacedBy(LaPlaceSpacing.md)
                 ) {
                     items(messages, key = { it.id }) { msg ->
                         if (msg.role == "user") {
-                            LaPlaceAIUserBubble(text = msg.text)
+                            LaPlaceAIUserBubble(
+                                text = msg.text,
+                                onLongClick = {
+                                    clipboardManager.setText(AnnotatedString(msg.text))
+                                    repo.showToast("已复制")
+                                }
+                            )
                         } else {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -317,12 +285,50 @@ fun AiScreen(
                                     }
                                 }
 
-                                LaPlaceAIAssistantCard(isError = msg.isError) {
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = if (msg.isError) tokens.danger else tokens.textPrimary
-                                    )
+                                if (msg.text.isNotBlank()) {
+                                    LaPlaceAIAssistantCard(isError = msg.isError) {
+                                        if (msg.isError) {
+                                            SelectionContainer {
+                                                Text(
+                                                    text = msg.text,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = tokens.danger
+                                                )
+                                            }
+                                        } else {
+                                            LaPlaceMarkdownContent(
+                                                markdown = msg.text,
+                                                textColor = tokens.textPrimary,
+                                                selectable = true,
+                                                onCopyCode = { code ->
+                                                    clipboardManager.setText(AnnotatedString(code))
+                                                    repo.showToast("已复制代码")
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    if (!msg.isError) {
+                                        Row(
+                                            modifier = Modifier.offset(x = (-8).dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(
+                                                onClick = {
+                                                    clipboardManager.setText(AnnotatedString(msg.text))
+                                                    repo.showToast("已复制")
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = "复制回复",
+                                                    tint = tokens.textSecondary,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 if (msg.missingAttributes != null) {
@@ -371,11 +377,16 @@ fun AiScreen(
                         }
                     }
                 }
+                if (showBottomHairline) {
+                    LaPlaceDivider(
+                        color = tokens.hairline.copy(alpha = if (tokens.isEInk) 1f else 0.65f)
+                    )
+                }
             }
 
             LaPlaceAIComposerDock(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = { repo.setAiDraftInput(it) },
                 onSend = { send() },
                 placeholder = "问点什么",
                 isStreaming = busy,
@@ -383,6 +394,22 @@ fun AiScreen(
                 topSlot = null
             )
         }
+    }
+
+    if (showClearConfirmDialog) {
+        LaPlaceConfirmDialog(
+            title = "清空对话历史？",
+            message = "将删除保存在本机的全部 AI 对话记录与上下文，并开启新对话。",
+            confirmLabel = "清空",
+            cancelLabel = "取消",
+            destructive = true,
+            onConfirm = {
+                showClearConfirmDialog = false
+                repo.clearAiChatHistory()
+                repo.showToast("已清空对话历史")
+            },
+            onDismiss = { showClearConfirmDialog = false }
+        )
     }
 
     if (showConfigSheet) {

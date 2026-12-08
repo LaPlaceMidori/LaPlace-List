@@ -18,7 +18,7 @@ struct PlannedScheduleReminder: Identifiable, Sendable, Equatable {
     let playSound: Bool
 
     var signature: String {
-        "\(Int(fireDate.timeIntervalSince1970))|\(title)|\(subtitle)|\(body)|\(playSound ? 1 : 0)"
+        "v2|\(Int(fireDate.timeIntervalSince1970))|\(title)|\(subtitle)|\(body)|\(playSound ? 1 : 0)"
     }
 }
 
@@ -34,8 +34,11 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
     static let categoryIdentifier = "LAPLACE_SCHEDULE_REMINDER"
     static let actionSnooze5 = "LAPLACE_SNOOZE_5M"
     static let actionDismiss = "LAPLACE_DISMISS"
+    static let bundledSoundFileName = "LaPlaceReminder.aiff"
 
     @Published private(set) var authStatus: UNAuthorizationStatus = .notDetermined
+    @Published private(set) var soundSetting: UNNotificationSetting = .notSupported
+    @Published private(set) var alertSetting: UNNotificationSetting = .notSupported
     @Published private(set) var scheduledCount: Int = 0
     @Published private(set) var upcomingPreview: [PlannedScheduleReminder] = []
 
@@ -47,6 +50,7 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
     private var hasPromptedAuthorization: Bool = false
     private var deliveredFallbackIds: Set<String> = []
     private var fallbackPanel: NSPanel?
+    private var activeChimeSound: NSSound?
 
     private override init() {
         super.init()
@@ -56,12 +60,24 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
+    var isSoundBlockedBySystem: Bool {
+        isAppBundleAvailable
+            && (authStatus == .authorized || authStatus == .provisional)
+            && (soundSetting == .disabled || authStatus == .provisional)
+    }
+
     var authStatusText: String {
         if !isAppBundleAvailable {
             return "内置提醒横幅"
         }
         switch authStatus {
         case .authorized:
+            if soundSetting == .disabled {
+                return "已静音"
+            }
+            if alertSetting == .disabled {
+                return "仅通知中心"
+            }
             return "已授权系统通知"
         case .provisional:
             return "静默系统通知"
@@ -71,6 +87,46 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
             return "尚未授权"
         @unknown default:
             return "未知状态"
+        }
+    }
+
+    private static func bundledSoundURL() -> URL? {
+        if let url = Bundle.main.url(forResource: "LaPlaceReminder", withExtension: "aiff") {
+            return url
+        }
+        let libSound = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/Sounds/\(bundledSoundFileName)")
+        if FileManager.default.fileExists(atPath: libSound.path) {
+            return libSound
+        }
+        return nil
+    }
+
+    private static func reminderNotificationSound() -> UNNotificationSound {
+        if bundledSoundURL() != nil {
+            return UNNotificationSound(named: UNNotificationSoundName(bundledSoundFileName))
+        }
+        return .default
+    }
+
+    private func playLocalChime() {
+        activeChimeSound?.stop()
+        let sound: NSSound? = {
+            if let url = Self.bundledSoundURL(),
+               let bundled = NSSound(contentsOf: url, byReference: false) {
+                return bundled
+            }
+            if let glass = NSSound(named: NSSound.Name("Glass"))?.copy() as? NSSound {
+                return glass
+            }
+            return nil
+        }()
+        if let sound {
+            activeChimeSound = sound
+            if !sound.play() {
+                NSSound.beep()
+            }
+        } else {
+            NSSound.beep()
         }
     }
 
@@ -129,11 +185,14 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
             queue: .main
         ) { _ in
             Task { @MainActor in
-                let prev = ScheduleNotificationManager.shared.authStatus
-                await ScheduleNotificationManager.shared.refreshAuthorizationStatus()
-                if ScheduleNotificationManager.shared.authStatus != prev,
-                   let snap = ScheduleNotificationManager.shared.latestSnapshot {
-                    await ScheduleNotificationManager.shared.reconcileSchedule(with: snap)
+                let mgr = ScheduleNotificationManager.shared
+                let prevAuth = mgr.authStatus
+                let prevSound = mgr.soundSetting
+                let prevAlert = mgr.alertSetting
+                await mgr.refreshAuthorizationStatus()
+                if (mgr.authStatus != prevAuth || mgr.soundSetting != prevSound || mgr.alertSetting != prevAlert),
+                   let snap = mgr.latestSnapshot {
+                    await mgr.reconcileSchedule(with: snap)
                 }
             }
         }
@@ -164,6 +223,8 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
         guard isAppBundleAvailable else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         authStatus = settings.authorizationStatus
+        soundSetting = settings.soundSetting
+        alertSetting = settings.alertSetting
     }
 
     @discardableResult
@@ -209,12 +270,13 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
             let summary = latestSnapshot?.preferences.defaultSummaryLabel ?? "提前 10 分钟 + 准点"
             content.body = "当前默认规则：\(summary)。到点时将通过 macOS 系统通知中心准时提醒。"
             content.categoryIdentifier = Self.categoryIdentifier
+            content.interruptionLevel = .timeSensitive
             content.userInfo = [
                 "eventTitle": "日程提醒测试",
                 "playSound": playSound,
             ]
             if playSound {
-                content.sound = .default
+                content.sound = Self.reminderNotificationSound()
             }
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
             let req = UNNotificationRequest(
@@ -224,7 +286,11 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
             )
             do {
                 try await UNUserNotificationCenter.current().add(req)
-                store?.showToast("已发送 macOS 系统测试通知")
+                if playSound && isSoundBlockedBySystem {
+                    store?.showToast("通知声音已在系统设置中关闭", kind: .warning)
+                } else {
+                    store?.showToast("已发送 macOS 系统测试通知")
+                }
                 return
             } catch {
                 // Fall through to floating HUD alert
@@ -315,6 +381,7 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
             content.subtitle = item.subtitle
             content.body = item.body
             content.categoryIdentifier = Self.categoryIdentifier
+            content.interruptionLevel = .timeSensitive
             content.threadIdentifier = "laplace.\(item.entityKind).\(item.entityId)"
             content.userInfo = [
                 "sig": item.signature,
@@ -325,7 +392,7 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
                 "playSound": item.playSound,
             ]
             if item.playSound {
-                content.sound = .default
+                content.sound = Self.reminderNotificationSound()
             }
 
             let comps = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
@@ -513,13 +580,14 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
             content.subtitle = subtitle
             content.body = body
             content.categoryIdentifier = Self.categoryIdentifier
+            content.interruptionLevel = .timeSensitive
             var info: [String: Any] = [
                 "eventTitle": eventTitle,
                 "playSound": playSound,
             ]
             if let eventId { info["eventId"] = eventId }
             content.userInfo = info
-            if playSound { content.sound = .default }
+            if playSound { content.sound = Self.reminderNotificationSound() }
 
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: secs, repeats: false)
             let req = UNNotificationRequest(
@@ -601,7 +669,7 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
         playSound: Bool
     ) {
         if playSound {
-            NSSound(named: NSSound.Name("Glass"))?.play()
+            playLocalChime()
         }
 
         fallbackPanel?.close()
@@ -676,10 +744,13 @@ final class ScheduleNotificationManager: NSObject, ObservableObject, UNUserNotif
     ) {
         let playSound = (notification.request.content.userInfo["playSound"] as? Bool) ?? true
         if playSound {
-            completionHandler([.banner, .list, .sound])
-        } else {
-            completionHandler([.banner, .list])
+            Task { @MainActor in
+                ScheduleNotificationManager.shared.playLocalChime()
+            }
         }
+        // Omit `.sound` from completionHandler so macOS `usernoted` never double-rings alongside
+        // `playLocalChime()`, while guaranteeing audible chime delivery on ad-hoc signed bundles.
+        completionHandler([.banner, .list])
     }
 
     nonisolated func userNotificationCenter(

@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import com.laplacelist.android.background.LaPlaceDaemonService
 import com.laplacelist.android.background.NotificationHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +31,9 @@ data class AppUiState(
     val activeProfile: ServerProfile? = null,
     val data: BootstrapResponse? = null,
     val aiConfig: LocalAiConfig = LocalAiConfig(),
+    val aiChatMessages: List<AiChatMsg> = emptyList(),
+    val aiChatBusy: Boolean = false,
+    val aiDraftInput: String = "",
     val mcpTools: List<McpToolSpec> = emptyList(),
     val mcpServerName: String? = null,
     val syncState: String = "offline",
@@ -61,12 +65,18 @@ class AppRepository(private val appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val localStore = LocalStateStore(appContext)
     private val refreshMutex = Mutex()
+    private val aiChatPersistMutex = Mutex()
 
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     @Volatile
     private var apiClient: LaPlaceApiClient? = null
+    @Volatile
+    private var aiSessionWireMessages: List<JsonObject> = emptyList()
+    @Volatile
+    private var aiConversationGeneration: Long = 0L
+    private var aiTurnJob: Job? = null
     private var wsSocket: WebSocket? = null
     private var wsLoopJob: Job? = null
     private var wsDebounceJob: Job? = null
@@ -93,9 +103,12 @@ class AppRepository(private val appContext: Context) {
     init {
         val savedProfiles = localStore.loadProfilesPayload()
         val savedAi = localStore.loadAiConfig()
+        val savedAiChat = localStore.loadAiChatHistory()
         val cachedSnap = localStore.loadCachedSnapshot()
         val savedOled = localStore.loadOledTrueDark()
         val active = savedProfiles.profiles.firstOrNull { it.id == savedProfiles.activeProfileId }
+
+        aiSessionWireMessages = savedAiChat.wireMessages
 
         _state.update {
             it.copy(
@@ -103,6 +116,7 @@ class AppRepository(private val appContext: Context) {
                 activeProfile = active,
                 data = cachedSnap,
                 aiConfig = savedAi,
+                aiChatMessages = savedAiChat.messages,
                 oledTrueDark = savedOled
             )
         }
@@ -235,6 +249,136 @@ class AppRepository(private val appContext: Context) {
 
     fun setAiAutoCategorize(enabled: Boolean) {
         saveAiConfig(_state.value.aiConfig.copy(aiAutoCategorizeTasks = enabled))
+    }
+
+    // MARK: - Local-Only AI Conversation State & Persistence
+    // Strictly on-device (noBackupFilesDir); never synced to LaPlace Server or workspace backups.
+
+    fun setAiDraftInput(value: String) {
+        _state.update { it.copy(aiDraftInput = value) }
+    }
+
+    private fun scheduleAiChatPersist(expectedGeneration: Long) {
+        scope.launch(Dispatchers.IO) {
+            aiChatPersistMutex.withLock {
+                if (aiConversationGeneration == expectedGeneration) {
+                    val snapshot = LocalAiChatHistory(
+                        messages = _state.value.aiChatMessages,
+                        wireMessages = aiSessionWireMessages
+                    )
+                    localStore.saveAiChatHistory(snapshot)
+                }
+            }
+        }
+    }
+
+    fun markAiMissingAttributesSubmitted(msgId: String, summary: String) {
+        val gen = aiConversationGeneration
+        _state.update { cur ->
+            cur.copy(
+                aiChatMessages = cur.aiChatMessages.map { m ->
+                    if (m.id == msgId) m.copy(submittedAttributesSummary = summary) else m
+                }
+            )
+        }
+        scheduleAiChatPersist(gen)
+    }
+
+    fun dispatchAiMessage(displayText: String, wireText: String) {
+        val cleanDisplay = displayText.trim()
+        val cleanWire = wireText.trim()
+        if (cleanWire.isEmpty() || _state.value.aiChatBusy) return
+        val api = apiClient
+        if (api == null) {
+            showToast("尚未连接服务器")
+            return
+        }
+
+        val gen = aiConversationGeneration
+        val currentWire = aiSessionWireMessages
+        val userMsg = AiChatMsg(role = "user", text = cleanDisplay.ifEmpty { cleanWire })
+        _state.update {
+            it.copy(
+                aiChatMessages = it.aiChatMessages + userMsg,
+                aiChatBusy = true
+            )
+        }
+        scheduleAiChatPersist(gen)
+
+        aiTurnJob = scope.launch {
+            try {
+                // Silent background MCP mounting (only structured MCP tool calls go to LaPlace Server)
+                if (_state.value.mcpTools.isEmpty()) mountServerMcp()
+                val res = LocalAiService.runAgentTurn(
+                    sessionWireMessages = currentWire,
+                    userMessage = cleanWire,
+                    aiConfig = _state.value.aiConfig,
+                    api = api,
+                    snapshot = _state.value.data,
+                    mcpTools = _state.value.mcpTools
+                )
+                if (aiConversationGeneration != gen) return@launch
+
+                aiSessionWireMessages = res.updatedWireMessages
+                val assistantMsg = AiChatMsg(
+                    role = "assistant",
+                    text = res.reply,
+                    reasoning = res.reasoning,
+                    executedActions = res.executedActions,
+                    missingAttributes = res.missingAttributes,
+                    missingCalendarAttributes = res.missingCalendarAttributes
+                )
+                _state.update {
+                    it.copy(aiChatMessages = it.aiChatMessages + assistantMsg)
+                }
+                scheduleAiChatPersist(gen)
+
+                if (res.didMutateServer) {
+                    refresh(minSeq = res.latestSyncSeq)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (aiConversationGeneration != gen) return@launch
+                val errMsg = AiChatMsg(
+                    role = "assistant",
+                    text = "请求失败：${e.message}",
+                    isError = true
+                )
+                _state.update {
+                    it.copy(aiChatMessages = it.aiChatMessages + errMsg)
+                }
+                scheduleAiChatPersist(gen)
+            } finally {
+                if (aiConversationGeneration == gen) {
+                    _state.update { it.copy(aiChatBusy = false) }
+                    aiTurnJob = null
+                }
+            }
+        }
+    }
+
+    fun clearAiChatHistory() {
+        val nextGen = aiConversationGeneration + 1L
+        aiConversationGeneration = nextGen
+        aiTurnJob?.cancel()
+        aiTurnJob = null
+        aiSessionWireMessages = emptyList()
+        _state.update {
+            it.copy(
+                aiChatMessages = emptyList(),
+                aiChatBusy = false,
+                aiDraftInput = ""
+            )
+        }
+        localStore.clearAiChatHistory()
+        scope.launch(Dispatchers.IO) {
+            aiChatPersistMutex.withLock {
+                if (aiConversationGeneration == nextGen) {
+                    localStore.clearAiChatHistory()
+                }
+            }
+        }
     }
 
     // MARK: - Connection & Sync

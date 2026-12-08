@@ -63,12 +63,51 @@ private enum LocalAiConfigStore {
     }
 }
 
+// Client-only AI chat history stored strictly on this Mac (never sent to LaPlace Server or backups)
+private enum LocalAiChatStore {
+    private static var fileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let dir = base.appendingPathComponent("LaPlaceList", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("ai_chat_history.json")
+    }
+
+    static func load() -> LocalAiChatHistory {
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode(LocalAiChatHistory.self, from: data) else {
+            return LocalAiChatHistory()
+        }
+        return decoded
+    }
+
+    static func save(_ history: LocalAiChatHistory) {
+        guard let encoded = try? JSONEncoder().encode(history) else { return }
+        var url = fileURL
+        try? encoded.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    static func clear() {
+        let url = fileURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     @Published var profiles: [ServerProfile] = []
     @Published var activeProfile: ServerProfile?
     @Published var data: BootstrapResponse?
     @Published var aiConfig: LocalAiConfig = LocalAiConfig()
+    @Published var aiMessages: [AiChatMessage] = []
+    @Published var aiBusy: Bool = false
+    @Published var aiDraftInput: String = ""
     @Published var mcpTools: [MCPToolSpec] = []
     @Published var mcpServerName: String? = nil
     @Published var syncState: String = "offline"
@@ -101,6 +140,9 @@ final class AppStore: ObservableObject {
     private var wsDebounceTask: Task<Void, Never>?
     private var activeRefreshTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
+    private var aiTurnTask: Task<Void, Never>?
+    private var aiSessionWireMessages: [Data] = []
+    private var aiSessionEpoch: UInt64 = 0
     private var needsFollowUpRefresh: Bool = false
     private var lastAppliedSyncSeq: UInt64 = 0
     private var targetSyncSeq: UInt64 = 0
@@ -157,11 +199,142 @@ final class AppStore: ObservableObject {
 
     init() {
         aiConfig = LocalAiConfigStore.load()
+        let savedChat = LocalAiChatStore.load()
+        aiMessages = savedChat.messages
+        aiSessionWireMessages = savedChat.wireMessages
         loadProfiles()
         ScheduleNotificationManager.shared.bootstrap(store: self)
         if let active = activeProfile {
             Task { await autoConnect(profile: active) }
         }
+    }
+
+    // MARK: - Local-Only AI Chat Session & Persistence (Never Synced to Server)
+
+    private func persistAiChatHistory() {
+        if aiMessages.isEmpty && aiSessionWireMessages.isEmpty {
+            LocalAiChatStore.clear()
+        } else {
+            LocalAiChatStore.save(LocalAiChatHistory(messages: aiMessages, wireMessages: aiSessionWireMessages))
+        }
+    }
+
+    func sendAiMessage(displayText: String, wireText: String) {
+        let trimmedWire = wireText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedWire.isEmpty, !aiBusy else { return }
+
+        aiMessages.append(AiChatMessage(role: .user, text: displayText))
+        persistAiChatHistory()
+
+        let currentWire = aiSessionWireMessages
+        let epoch = aiSessionEpoch
+        aiBusy = true
+
+        aiTurnTask?.cancel()
+        aiTurnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.aiSessionEpoch == epoch {
+                    self.aiBusy = false
+                    self.aiTurnTask = nil
+                }
+            }
+            do {
+                let res = try await LocalAiService.runAgentTurn(
+                    sessionWireMessages: currentWire,
+                    userMessage: trimmedWire,
+                    store: self
+                )
+                guard !Task.isCancelled, self.aiSessionEpoch == epoch else { return }
+                self.aiSessionWireMessages = res.updatedWireMessages
+                self.aiMessages.append(AiChatMessage(
+                    role: .assistant,
+                    text: res.reply,
+                    reasoning: res.reasoning,
+                    executedActions: res.executedActions,
+                    tasks: res.suggestedTasks,
+                    missingAttributes: res.missingAttributes,
+                    missingCalendarAttributes: res.missingCalendarAttributes
+                ))
+                self.persistAiChatHistory()
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError), self.aiSessionEpoch == epoch else { return }
+                if let urlErr = error as? URLError, urlErr.code == .cancelled { return }
+                self.aiMessages.append(AiChatMessage(
+                    role: .assistant,
+                    text: error.localizedDescription,
+                    isError: true
+                ))
+                self.persistAiChatHistory()
+            }
+        }
+    }
+
+    func submitAiMissingAttributes(for messageId: UUID, summary: String, followUpPrompt: String) {
+        guard !aiBusy else { return }
+        if let idx = aiMessages.firstIndex(where: { $0.id == messageId }) {
+            aiMessages[idx].submittedAttributesSummary = summary
+            persistAiChatHistory()
+        }
+        sendAiMessage(displayText: summary, wireText: followUpPrompt)
+    }
+
+    func submitAiMissingCalendarAttributes(for messageId: UUID, summary: String, followUpPrompt: String) {
+        guard !aiBusy else { return }
+        if let idx = aiMessages.firstIndex(where: { $0.id == messageId }) {
+            aiMessages[idx].submittedCalendarAttributesSummary = summary
+            persistAiChatHistory()
+        }
+        sendAiMessage(displayText: summary, wireText: followUpPrompt)
+    }
+
+    func addAiSuggestedTasks(_ items: [ParsedTaskSuggestion], in messageId: UUID, fallbackListId: String) {
+        guard let api else { return }
+        let unadded = items.filter { item in
+            guard let idx = aiMessages.firstIndex(where: { $0.id == messageId }) else { return true }
+            return !aiMessages[idx].addedTaskIds.contains(item.id)
+        }
+        guard !unadded.isEmpty else { return }
+
+        let validListIds = Set((data?.lists ?? []).filter { $0.kind == "task" }.map(\.id))
+        let fallbackList: String? = validListIds.contains(fallbackListId) ? fallbackListId : nil
+
+        if let idx = aiMessages.firstIndex(where: { $0.id == messageId }) {
+            for item in unadded { aiMessages[idx].addedTaskIds.insert(item.id) }
+            persistAiChatHistory()
+        }
+
+        Task {
+            for item in unadded {
+                let lid = (item.listId.flatMap { validListIds.contains($0) ? $0 : nil }) ?? fallbackList
+                var body: [String: Any] = [
+                    "title": item.title,
+                    "priority": item.priority,
+                    "tags": item.tags ?? [],
+                ]
+                if let lid {
+                    body["list_id"] = lid
+                }
+                if let d = item.dueDate {
+                    body["due_date"] = d
+                    body["start_date"] = item.startDate ?? d
+                    body["is_all_day"] = item.isAllDay ?? !d.contains("T")
+                }
+                try? await api.sendVoid("/api/v1/tasks", method: "POST", body: body)
+            }
+            await refresh()
+            showToast("已添加 \(unadded.count) 项任务", kind: .success)
+        }
+    }
+
+    func clearAiChatHistory() {
+        aiSessionEpoch &+= 1
+        aiTurnTask?.cancel()
+        aiTurnTask = nil
+        aiBusy = false
+        aiMessages.removeAll()
+        aiSessionWireMessages.removeAll()
+        LocalAiChatStore.clear()
     }
 
     func saveLocalAiConfig(_ next: LocalAiConfig) {

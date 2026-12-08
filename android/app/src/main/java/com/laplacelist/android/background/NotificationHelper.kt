@@ -9,20 +9,33 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.CombinedVibration
 import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.laplacelist.android.MainActivity
 import com.laplacelist.android.R
+import java.util.Locale
 
 object NotificationHelper {
-    const val CHANNEL_REMINDER_SOUND = "laplace_schedule_reminders_sound"
+    const val CHANNEL_REMINDER_SOUND = "laplace_schedule_reminders_sound_v2"
+    private const val LEGACY_CHANNEL_REMINDER_SOUND = "laplace_schedule_reminders_sound"
     const val CHANNEL_REMINDER_SILENT = "laplace_schedule_reminders_silent"
     const val CHANNEL_DAEMON_STATUS = "laplace_daemon_status"
     private const val LEGACY_CHANNEL_BACKGROUND_SYNC = "laplace_background_sync_status"
+
+    private val REMINDER_VIBRATION_PATTERN = longArrayOf(0L, 220L, 140L, 260L)
+    private val ringtoneLock = Any()
+    private var activeDirectRingtone: Ringtone? = null
 
     const val DAEMON_NOTIFICATION_ID = 1001
     private const val TEST_NOTIFICATION_ID = 1002
@@ -39,12 +52,41 @@ object NotificationHelper {
     const val ACTION_SNOOZE_5M = "com.laplacelist.android.ACTION_SNOOZE_5M"
     const val ACTION_DISMISS = "com.laplacelist.android.ACTION_DISMISS"
 
+    fun isXiaomiHyperOsBrand(manufacturer: String?, brand: String?): Boolean {
+        val m = manufacturer?.trim()?.lowercase(Locale.US).orEmpty()
+        val b = brand?.trim()?.lowercase(Locale.US).orEmpty()
+        if (m.isEmpty() && b.isEmpty()) return false
+        return listOf("xiaomi", "redmi", "poco", "blackshark").any { token ->
+            m.contains(token) || b.contains(token)
+        }
+    }
+
+    fun isXiaomiHyperOsDevice(): Boolean = isXiaomiHyperOsBrand(Build.MANUFACTURER, Build.BRAND)
+
+    fun isDndSilencingNotifications(interruptionFilter: Int): Boolean =
+        interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            interruptionFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+
+    fun shouldPlayDirectSound(ringerMode: Int, interruptionFilter: Int): Boolean {
+        if (isDndSilencingNotifications(interruptionFilter)) return false
+        return ringerMode == AudioManager.RINGER_MODE_NORMAL
+    }
+
+    fun shouldVibrateDirect(ringerMode: Int, interruptionFilter: Int): Boolean {
+        if (isDndSilencingNotifications(interruptionFilter)) return false
+        return ringerMode == AudioManager.RINGER_MODE_NORMAL ||
+            ringerMode == AudioManager.RINGER_MODE_VIBRATE
+    }
+
+    fun resolveReminderChannelId(playSound: Boolean, isXiaomiHyperOs: Boolean): String =
+        if (playSound && !isXiaomiHyperOs) CHANNEL_REMINDER_SOUND else CHANNEL_REMINDER_SILENT
+
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val audioAttrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
@@ -55,7 +97,8 @@ object NotificationHelper {
         ).apply {
             description = "每日日程提前提醒与准点到达提醒（高优先级横幅 + 提示音 + 振动）"
             enableVibration(true)
-            vibrationPattern = longArrayOf(0, 220, 140, 260)
+            vibrationPattern = REMINDER_VIBRATION_PATTERN
+            enableLights(true)
             setSound(soundUri, audioAttrs)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(true)
@@ -89,6 +132,62 @@ object NotificationHelper {
         nm.createNotificationChannel(reminderSilent)
         nm.createNotificationChannel(daemonStatus)
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_BACKGROUND_SYNC) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_REMINDER_SOUND) }
+    }
+
+    fun playDirectReminderAlert(context: Context) {
+        val appCtx = context.applicationContext
+        val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val ringerMode = am?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        val interruptionFilter = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+
+        if (shouldPlayDirectSound(ringerMode, interruptionFilter)) {
+            runCatching {
+                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                if (soundUri != null) {
+                    val ringtone = RingtoneManager.getRingtone(appCtx, soundUri)
+                    if (ringtone != null) {
+                        ringtone.audioAttributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            ringtone.isLooping = false
+                        }
+                        synchronized(ringtoneLock) {
+                            runCatching { activeDirectRingtone?.stop() }
+                            activeDirectRingtone = ringtone
+                            ringtone.play()
+                        }
+                    }
+                }
+            }
+        }
+
+        if (shouldVibrateDirect(ringerMode, interruptionFilter)) {
+            runCatching {
+                val effect = VibrationEffect.createWaveform(REMINDER_VIBRATION_PATTERN, -1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    val combined = CombinedVibration.createParallel(effect)
+                    val vibAttrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_NOTIFICATION)
+                        .build()
+                    vm?.vibrate(combined, vibAttrs)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val vibrator = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    val audioAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(effect, audioAttrs)
+                }
+            }
+        }
     }
 
     fun isDaemonChannelHidden(context: Context): Boolean {
@@ -194,25 +293,49 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val channelId = if (playSound) CHANNEL_REMINDER_SOUND else CHANNEL_REMINDER_SILENT
+        val isXiaomiHyperOs = isXiaomiHyperOsDevice()
+        val useDirectAudio = playSound && isXiaomiHyperOs
+        val useChannelSound = playSound && !isXiaomiHyperOs
+        val channelId = resolveReminderChannelId(playSound = playSound, isXiaomiHyperOs = isXiaomiHyperOs)
         val fullText = if (subtitle.isNotBlank()) "$subtitle\n$body" else body
 
-        val notification = NotificationCompat.Builder(context, channelId)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(subtitle.ifBlank { body })
             .setStyle(NotificationCompat.BigTextStyle().bigText(fullText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
             .setContentIntent(openPi)
             .addAction(0, "5 分钟后再提醒", snoozePi)
             .addAction(0, "知道了", dismissPi)
-            .build()
 
-        runCatching {
+        if (useChannelSound) {
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            builder
+                .setDefaults(
+                    NotificationCompat.DEFAULT_SOUND or
+                        NotificationCompat.DEFAULT_VIBRATE or
+                        NotificationCompat.DEFAULT_LIGHTS
+                )
+                .setVibrate(REMINDER_VIBRATION_PATTERN)
+            if (soundUri != null) {
+                builder.setSound(soundUri)
+            }
+        }
+
+        val notification = builder.build()
+
+        val posted = runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
+        }.isSuccess
+
+        if (posted && useDirectAudio) {
+            playDirectReminderAlert(context)
         }
     }
 

@@ -189,12 +189,29 @@ private struct NotificationSettingsPane: View {
     }
 
     private var authStatusKind: LPStatusKind {
+        if notifier.isSoundBlockedBySystem {
+            return .warning
+        }
         switch notifier.authStatus {
-        case .authorized, .provisional: return .success
-        case .notDetermined: return .warning
+        case .authorized: return .success
+        case .provisional, .notDetermined: return .warning
         case .denied: return .error
         @unknown default: return .neutral
         }
+    }
+
+    private var authStatusBadgeText: String {
+        notifier.isSoundBlockedBySystem ? "已静音" : notifier.authStatusText
+    }
+
+    private var authStatusSubtitle: String {
+        if notifier.isSoundBlockedBySystem {
+            return "系统通知声音已关闭"
+        }
+        if notifier.isAppBundleAvailable && notifier.authStatus == .authorized && notifier.alertSetting == .disabled {
+            return "系统通知横幅已关闭"
+        }
+        return "近期已排队 \(notifier.scheduledCount) 条提醒"
     }
 
     private static let previewFormatter: DateFormatter = {
@@ -209,11 +226,11 @@ private struct NotificationSettingsPane: View {
             LPSettingsCard("系统通知状态") {
                 LPSettingsRow(
                     "通知权限",
-                    subtitle: "近期已排队 \(notifier.scheduledCount) 条提醒",
-                    systemImage: "bell.badge.fill",
+                    subtitle: authStatusSubtitle,
+                    systemImage: notifier.isSoundBlockedBySystem ? "bell.slash.fill" : "bell.badge.fill",
                     tint: authStatusKind.color
                 ) {
-                    LPStatusBadge(notifier.authStatusText, status: authStatusKind)
+                    LPStatusBadge(authStatusBadgeText, status: authStatusKind)
                 }
 
                 HStack(spacing: LPTheme.Space.s) {

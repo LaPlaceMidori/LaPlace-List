@@ -221,6 +221,7 @@ enum class TaskQuadrant(
     }
 }
 
+@Serializable
 data class AiMissingAttributesPrompt(
     val missingGroup: Boolean,
     val missingQuadrant: Boolean,
@@ -250,12 +251,39 @@ enum class CalendarBookType(
     }
 }
 
+@Serializable
 data class AiMissingCalendarAttributesPrompt(
     val target: String, // "event" | "calendar"
     val missingCalendar: Boolean,
     val missingCalendarType: Boolean,
     val message: String,
     val pendingSummary: String? = null
+)
+
+/**
+ * Single persisted local-only AI chat bubble rendered in `AiScreen`.
+ */
+@Serializable
+data class AiChatMsg(
+    val id: String = UUID.randomUUID().toString(),
+    val role: String, // "user" | "assistant"
+    val text: String,
+    val reasoning: String? = null,
+    val executedActions: List<String> = emptyList(),
+    val missingAttributes: AiMissingAttributesPrompt? = null,
+    val missingCalendarAttributes: AiMissingCalendarAttributesPrompt? = null,
+    val submittedAttributesSummary: String? = null,
+    val isError: Boolean = false
+)
+
+/**
+ * Strictly on-device AI chat transcript and OpenAI-compatible wire context.
+ * Persisted locally in `noBackupFilesDir` and NEVER synced to the LaPlace server or workspace backups.
+ */
+@Serializable
+data class LocalAiChatHistory(
+    val messages: List<AiChatMsg> = emptyList(),
+    val wireMessages: List<JsonObject> = emptyList()
 )
 
 data class AiContextUsage(

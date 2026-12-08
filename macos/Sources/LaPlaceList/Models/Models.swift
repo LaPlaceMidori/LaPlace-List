@@ -327,19 +327,107 @@ enum TaskQuadrant: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
-struct AiMissingAttributesPrompt: Equatable, Sendable {
+struct AiMissingAttributesPrompt: Codable, Equatable, Sendable {
     let missingGroup: Bool
     let missingQuadrant: Bool
     let message: String
     let pendingTaskSummary: String?
 }
 
-struct AiMissingCalendarAttributesPrompt: Equatable, Sendable {
+struct AiMissingCalendarAttributesPrompt: Codable, Equatable, Sendable {
     let target: String // "calendar" | "event"
     let missingCalendar: Bool
     let missingCalendarType: Bool
     let message: String
     let pendingSummary: String?
+}
+
+struct AiChatMessage: Codable, Identifiable, Equatable, Sendable {
+    enum Role: String, Codable, Sendable { case user, assistant }
+
+    let id: UUID
+    let role: Role
+    var text: String
+    var reasoning: String?
+    var executedActions: [String]
+    var tasks: [ParsedTaskSuggestion]
+    var addedTaskIds: Set<String>
+    var missingAttributes: AiMissingAttributesPrompt?
+    var submittedAttributesSummary: String?
+    var missingCalendarAttributes: AiMissingCalendarAttributesPrompt?
+    var submittedCalendarAttributesSummary: String?
+    var isError: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, role, text, reasoning, executedActions, tasks, addedTaskIds
+        case missingAttributes, submittedAttributesSummary
+        case missingCalendarAttributes, submittedCalendarAttributesSummary
+        case isError
+    }
+
+    init(
+        id: UUID = UUID(),
+        role: Role,
+        text: String,
+        reasoning: String? = nil,
+        executedActions: [String] = [],
+        tasks: [ParsedTaskSuggestion] = [],
+        addedTaskIds: Set<String> = [],
+        missingAttributes: AiMissingAttributesPrompt? = nil,
+        submittedAttributesSummary: String? = nil,
+        missingCalendarAttributes: AiMissingCalendarAttributesPrompt? = nil,
+        submittedCalendarAttributesSummary: String? = nil,
+        isError: Bool = false
+    ) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.reasoning = reasoning
+        self.executedActions = executedActions
+        self.tasks = tasks
+        self.addedTaskIds = addedTaskIds
+        self.missingAttributes = missingAttributes
+        self.submittedAttributesSummary = submittedAttributesSummary
+        self.missingCalendarAttributes = missingCalendarAttributes
+        self.submittedCalendarAttributesSummary = submittedCalendarAttributesSummary
+        self.isError = isError
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        role = (try? c.decode(Role.self, forKey: .role)) ?? .assistant
+        text = (try? c.decode(String.self, forKey: .text)) ?? ""
+        reasoning = try? c.decodeIfPresent(String.self, forKey: .reasoning)
+        executedActions = (try? c.decode([String].self, forKey: .executedActions)) ?? []
+        tasks = (try? c.decode([ParsedTaskSuggestion].self, forKey: .tasks)) ?? []
+        addedTaskIds = (try? c.decode(Set<String>.self, forKey: .addedTaskIds)) ?? []
+        missingAttributes = try? c.decodeIfPresent(AiMissingAttributesPrompt.self, forKey: .missingAttributes)
+        submittedAttributesSummary = try? c.decodeIfPresent(String.self, forKey: .submittedAttributesSummary)
+        missingCalendarAttributes = try? c.decodeIfPresent(AiMissingCalendarAttributesPrompt.self, forKey: .missingCalendarAttributes)
+        submittedCalendarAttributesSummary = try? c.decodeIfPresent(String.self, forKey: .submittedCalendarAttributesSummary)
+        isError = (try? c.decode(Bool.self, forKey: .isError)) ?? false
+    }
+}
+
+struct LocalAiChatHistory: Codable, Equatable, Sendable {
+    var messages: [AiChatMessage]
+    var wireMessages: [Data]
+
+    enum CodingKeys: String, CodingKey {
+        case messages, wireMessages
+    }
+
+    init(messages: [AiChatMessage] = [], wireMessages: [Data] = []) {
+        self.messages = messages
+        self.wireMessages = wireMessages
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        messages = (try? c.decode([AiChatMessage].self, forKey: .messages)) ?? []
+        wireMessages = (try? c.decode([Data].self, forKey: .wireMessages)) ?? []
+    }
 }
 
 struct AiContextUsage: Equatable, Sendable {
@@ -724,7 +812,7 @@ struct ActivitiesResponse: Codable, Sendable {
     let activities: [ActivityItem]
 }
 
-struct ParsedTaskSuggestion: Codable, Identifiable, Sendable {
+struct ParsedTaskSuggestion: Codable, Identifiable, Equatable, Sendable {
     var id: String { "\(title)-\(dueDate ?? "")-\(priority)" }
     let title: String
     let startDate: String?
@@ -780,10 +868,10 @@ enum MainModule: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .list: return "list.bullet"
         case .kanban: return "rectangle.split.3x1"
-        case .matrix: return "square.grid.2x2.fill"
+        case .matrix: return "square.grid.2x2"
         case .calendar: return "calendar"
         case .countdown: return "hourglass"
-        case .stats: return "chart.bar.fill"
+        case .stats: return "chart.bar.xaxis"
         case .ai: return "sparkles"
         case .sticky: return "note"
         case .settings: return "gearshape"

@@ -17,12 +17,14 @@ fi
 
 echo "📦 Assembling native macOS app bundle: $APP_BUNDLE"
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Library/Sounds"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/LaPlaceList"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp "$ROOT_DIR/Resources/Logo.png" "$APP_BUNDLE/Contents/Resources/Logo.png"
 cp "$ROOT_DIR/Resources/favicon.svg" "$APP_BUNDLE/Contents/Resources/favicon.svg"
+cp "$ROOT_DIR/Resources/LaPlaceReminder.aiff" "$APP_BUNDLE/Contents/Resources/LaPlaceReminder.aiff"
+cp "$ROOT_DIR/Resources/LaPlaceReminder.aiff" "$APP_BUNDLE/Contents/Library/Sounds/LaPlaceReminder.aiff"
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

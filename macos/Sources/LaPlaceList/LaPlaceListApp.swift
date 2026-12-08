@@ -245,7 +245,11 @@ struct MainShellView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 208, ideal: 232, max: 300)
+                .navigationSplitViewColumnWidth(
+                    min: LPSidebarLayout.minWidth,
+                    ideal: LPSidebarLayout.idealWidth,
+                    max: LPSidebarLayout.maxWidth
+                )
         } detail: {
             DetailRouterView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -515,7 +519,7 @@ struct SidebarView: View {
                 ) {
                     store.sidebarSelection = .tool(.calendar)
                 }
-                .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                .listRowInsets(LPSidebarLayout.rowInsets)
 
                 LPSidebarRow(
                     "今天",
@@ -526,7 +530,7 @@ struct SidebarView: View {
                 ) {
                     store.sidebarSelection = .scope(.today)
                 }
-                .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                .listRowInsets(LPSidebarLayout.rowInsets)
 
                 LPSidebarRow(
                     "最近 7 天",
@@ -537,7 +541,7 @@ struct SidebarView: View {
                 ) {
                     store.sidebarSelection = .scope(.next7)
                 }
-                .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                .listRowInsets(LPSidebarLayout.rowInsets)
 
                 LPSidebarRow(
                     "全部任务",
@@ -547,7 +551,7 @@ struct SidebarView: View {
                 ) {
                     store.sidebarSelection = .scope(.all)
                 }
-                .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                .listRowInsets(LPSidebarLayout.rowInsets)
 
                 LPSidebarRow(
                     "已完成",
@@ -556,7 +560,7 @@ struct SidebarView: View {
                 ) {
                     store.sidebarSelection = .scope(.done)
                 }
-                .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                .listRowInsets(LPSidebarLayout.rowInsets)
 
                 LPSidebarRow(
                     "垃圾桶",
@@ -566,27 +570,33 @@ struct SidebarView: View {
                 ) {
                     store.sidebarSelection = .scope(.trash)
                 }
-                .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                .listRowInsets(LPSidebarLayout.rowInsets)
             }
 
             // 2. User Lists
             Section {
                 if listsExpanded {
-                    ForEach(lists) { l in
-                        let selected = store.sidebarSelection == .scope(.list(l.id))
-                        LPSidebarRow(
-                            l.name,
-                            dotColor: LPListTheme.listColor(l),
-                            badge: todo.filter { $0.list_id == l.id }.count,
-                            isSelected: selected
-                        ) {
-                            store.sidebarSelection = .scope(.list(l.id))
+                    if lists.isEmpty {
+                        LPSidebarEmptyActionRow("新建清单") {
+                            store.showNewListSheet = true
                         }
-                        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-                        .contextMenu {
-                            Button("编辑清单…") { editingList = l }
-                            Divider()
-                            Button("删除清单", role: .destructive) { deletingList = l }
+                    } else {
+                        ForEach(lists) { l in
+                            let selected = store.sidebarSelection == .scope(.list(l.id))
+                            LPSidebarRow(
+                                l.name,
+                                dotColor: LPListTheme.listColor(l),
+                                badge: todo.filter { $0.list_id == l.id }.count,
+                                isSelected: selected
+                            ) {
+                                store.sidebarSelection = .scope(.list(l.id))
+                            }
+                            .listRowInsets(LPSidebarLayout.rowInsets)
+                            .contextMenu {
+                                Button("编辑清单…") { editingList = l }
+                                Divider()
+                                Button("删除清单", role: .destructive) { deletingList = l }
+                            }
                         }
                     }
                 }
@@ -595,7 +605,7 @@ struct SidebarView: View {
                     "清单",
                     count: listsExpanded ? nil : lists.count,
                     isExpanded: $listsExpanded,
-                    addHelp: "新建清单"
+                    addHelp: "新建清单 (⌘⇧N)"
                 ) {
                     listsExpanded = true
                     store.showNewListSheet = true
@@ -614,7 +624,7 @@ struct SidebarView: View {
                         ) {
                             store.sidebarSelection = .tool(m)
                         }
-                        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                        .listRowInsets(LPSidebarLayout.rowInsets)
                     }
                 }
             } header: {
@@ -625,17 +635,9 @@ struct SidebarView: View {
             Section {
                 if tagsExpanded {
                     if tags.isEmpty {
-                        Button {
+                        LPSidebarEmptyActionRow("新建标签") {
                             store.showNewTagSheet = true
-                        } label: {
-                            Text("新建标签")
-                                .font(LPTheme.Typography.caption)
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, LPTheme.Space.l)
-                                .padding(.vertical, LPTheme.Space.xs)
                         }
-                        .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                     } else {
                         ForEach(tags) { tg in
                             let active = store.sidebarSelection == .scope(.tag(tg.name))
@@ -649,7 +651,7 @@ struct SidebarView: View {
                             ) {
                                 store.sidebarSelection = .scope(.tag(tg.name))
                             }
-                            .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                            .listRowInsets(LPSidebarLayout.rowInsets)
                             .contextMenu {
                                 Button("编辑标签…") { editingTag = tg }
                                 Divider()
@@ -663,7 +665,7 @@ struct SidebarView: View {
             } header: {
                 LPSidebarGroupHeader(
                     "标签",
-                    count: tags.isEmpty ? nil : tags.count,
+                    count: tagsExpanded ? nil : tags.count,
                     isExpanded: $tagsExpanded,
                     addHelp: "新建标签"
                 ) {
@@ -708,7 +710,7 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: - Unified Sidebar Footer (Sync Capsule + App Switcher + New List + Settings)
+    // MARK: - Unified Sidebar Footer (Sync Capsule + App Switcher + Settings)
 
     private var syncFooterState: (icon: String, title: String, subtitle: String, tint: Color) {
         if store.isLoading {
@@ -722,9 +724,14 @@ struct SidebarView: View {
 
     private var sidebarFooter: some View {
         let state = syncFooterState
-        let settingsSelected = store.activeModule == .settings
-
-        return VStack(alignment: .leading, spacing: LPTheme.Space.s) {
+        return LPSidebarFooter(
+            currentApp: .list,
+            isSettingsSelected: store.activeModule == .settings,
+            settingsHelp: "设置 (⌘,)",
+            onOpenSettings: {
+                store.activeModule = .settings
+            }
+        ) {
             LPSidebarSyncCapsule(
                 icon: state.icon,
                 title: state.title,
@@ -740,77 +747,11 @@ struct SidebarView: View {
                     .environmentObject(store)
                     .lpAppearance(eInk: false, oled: store.oledTrueDark, accent: store.accentColor)
             }
-
-            HStack(spacing: LPTheme.Space.xs) {
-                LPAppSwitcherMenu(currentApp: .list, showsLabel: false)
-
-                SidebarFooterPillButton(
-                    title: "新建清单",
-                    systemImage: "plus",
-                    isSelected: false,
-                    help: "新建清单 (⌘⇧N)"
-                ) {
-                    store.showNewListSheet = true
-                }
-
-                Spacer(minLength: 0)
-
-                SidebarFooterPillButton(
-                    title: "设置",
-                    systemImage: "gearshape",
-                    isSelected: settingsSelected,
-                    help: "设置 (⌘,)"
-                ) {
-                    store.activeModule = .settings
-                }
-            }
         }
-        .padding(.horizontal, LPTheme.Space.m)
-        .padding(.top, LPTheme.Space.s)
-        .padding(.bottom, LPTheme.Space.m)
     }
 }
 
 // MARK: - Detail Router
-
-private struct SidebarFooterPillButton: View {
-    let title: String
-    let systemImage: String
-    let isSelected: Bool
-    let help: String
-    let action: () -> Void
-
-    @State private var hovering = false
-    @LPAmbient private var ambient
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: LPTheme.Radius.chip, style: .continuous)
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                Text(title)
-                    .font(LPTheme.Typography.captionEmphasis)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isSelected ? ambient.accent : (hovering ? Color.primary : Color.secondary))
-            .padding(.horizontal, LPTheme.Space.s)
-            .frame(minHeight: 28)
-            .background(
-                shape.fill(
-                    isSelected
-                        ? ambient.accentSelectionFill
-                        : (hovering ? LPTheme.Surface.hover : Color.clear)
-                )
-            )
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .lpAnimation(LPTheme.Motion.hover, value: hovering)
-        .help(help)
-    }
-}
 
 struct DetailRouterView: View {
     @EnvironmentObject var store: AppStore

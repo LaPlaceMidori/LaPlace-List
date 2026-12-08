@@ -1,3 +1,4 @@
+import AppKit
 import LaPlaceUI
 import SwiftUI
 
@@ -5,27 +6,8 @@ struct AiView: View {
     @EnvironmentObject var store: AppStore
     @LPAmbient private var ambient
 
-    private struct Message: Identifiable {
-        enum Role: String { case user, assistant }
-        let id = UUID()
-        let role: Role
-        var text: String
-        var reasoning: String? = nil
-        var executedActions: [String] = []
-        var tasks: [ParsedTaskSuggestion] = []
-        var addedTaskIds: Set<String> = []
-        var missingAttributes: AiMissingAttributesPrompt? = nil
-        var submittedAttributesSummary: String? = nil
-        var missingCalendarAttributes: AiMissingCalendarAttributesPrompt? = nil
-        var submittedCalendarAttributesSummary: String? = nil
-        var isError: Bool = false
-    }
-
-    @State private var input: String = ""
-    @State private var messages: [Message] = []
-    @State private var sessionWireMessages: [Data] = []
-    @State private var busy: Bool = false
     @State private var showConfigSheet: Bool = false
+    @State private var showClearHistoryConfirm: Bool = false
     @State private var showModelQuickPopover: Bool = false
     @State private var quickModelSearch: String = ""
     @State private var targetListId: String = ""
@@ -74,11 +56,12 @@ struct AiView: View {
                     LPActionButton(title: "模型设置", symbol: "slider.horizontal.3", kind: .secondary, size: .compact) {
                         showConfigSheet = true
                     }
-                    if !messages.isEmpty {
-                        LPIconButton(symbol: "trash", help: "清空对话") {
-                            resetConversation()
-                        }
+                }
+                if !store.aiMessages.isEmpty {
+                    LPActionButton(title: "清空对话", symbol: "trash", kind: .secondary, size: .compact) {
+                        showClearHistoryConfirm = true
                     }
+                    .help("清空本地对话历史并开启新对话")
                 }
             }
 
@@ -98,7 +81,7 @@ struct AiView: View {
             } else {
                 ZStack(alignment: .bottom) {
                     Group {
-                        if messages.isEmpty && !busy {
+                        if store.aiMessages.isEmpty && !store.aiBusy {
                             readyEmptyState
                         } else {
                             conversation
@@ -115,6 +98,18 @@ struct AiView: View {
         .lpCanvasBackground()
         .onAppear {
             if isAiConfigured { inputFocused = true }
+        }
+        .confirmationDialog(
+            "清空对话历史？",
+            isPresented: $showClearHistoryConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("清空", role: .destructive) {
+                store.clearAiChatHistory()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将永久删除本机保存的所有对话记录与上下文，并开启全新对话。")
         }
         .sheet(isPresented: $showConfigSheet) {
             VStack(spacing: 0) {
@@ -133,11 +128,6 @@ struct AiView: View {
         }
     }
 
-    private func resetConversation() {
-        messages.removeAll()
-        sessionWireMessages.removeAll()
-    }
-
     // MARK: - Empty Greeting (`LPAIEmptyGreeting` 2x2 Grid)
 
     private var readyEmptyState: some View {
@@ -149,12 +139,12 @@ struct AiView: View {
                 suggestions: suggestionItems,
                 showsHint: false,
                 onSelectSuggestion: { item in
-                    input = item.prompt
+                    store.aiDraftInput = item.prompt
                     inputFocused = true
                 },
                 onSendSuggestion: { item in
-                    input = ""
-                    dispatchUserMessage(displayText: item.prompt, wireText: item.prompt)
+                    store.aiDraftInput = ""
+                    store.sendAiMessage(displayText: item.prompt, wireText: item.prompt)
                 }
             )
             .padding(.horizontal, LPListTheme.pagePadding)
@@ -170,11 +160,11 @@ struct AiView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: LPTheme.Space.l + 4) {
-                    ForEach(messages) { msg in
+                    ForEach(store.aiMessages) { msg in
                         messageRow(msg)
                             .id(msg.id)
                     }
-                    if busy {
+                    if store.aiBusy {
                         LPAIToolStepRow(
                             title: "正在思考…",
                             systemImage: "sparkles",
@@ -190,12 +180,19 @@ struct AiView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollEdgeEffectStyle(ambient.flatChrome ? .hard : .soft, for: .top)
-            .onChange(of: messages.count) { _, _ in
-                withAnimation(LPTheme.Motion.smooth) {
-                    if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            .onAppear {
+                if store.aiBusy {
+                    proxy.scrollTo("typing", anchor: .bottom)
+                } else if let last = store.aiMessages.last {
+                    proxy.scrollTo(last.id, anchor: .bottom)
                 }
             }
-            .onChange(of: busy) { _, isBusy in
+            .onChange(of: store.aiMessages.count) { _, _ in
+                withAnimation(LPTheme.Motion.smooth) {
+                    if let last = store.aiMessages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                }
+            }
+            .onChange(of: store.aiBusy) { _, isBusy in
                 if isBusy {
                     withAnimation(LPTheme.Motion.smooth) {
                         proxy.scrollTo("typing", anchor: .bottom)
@@ -206,7 +203,7 @@ struct AiView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ msg: Message) -> some View {
+    private func messageRow(_ msg: AiChatMessage) -> some View {
         switch msg.role {
         case .user:
             LPAIUserBubble(msg.text)
@@ -235,13 +232,8 @@ struct AiView: View {
                     if msg.isError {
                         LPSettingsResultCard(state: .failure(msg.text))
                     } else {
-                        // Borderless assistant prose (matching Reader LDS 3.0)
-                        Text(msg.text)
-                            .font(LPTheme.Typography.body)
-                            .lineSpacing(4)
-                            .foregroundStyle(.primary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // Borderless rich Markdown assistant prose (matching Reader LDS 3.0)
+                        AiAssistantMarkdownReply(markdown: msg.text)
                     }
                 }
 
@@ -250,9 +242,9 @@ struct AiView: View {
                         prompt: missing,
                         lists: (store.data?.lists ?? []).filter { $0.kind == "task" },
                         submittedSummary: msg.submittedAttributesSummary,
-                        busy: busy
+                        busy: store.aiBusy
                     ) { summaryText, followUpText in
-                        submitMissingAttributes(for: msg.id, summary: summaryText, followUpPrompt: followUpText)
+                        store.submitAiMissingAttributes(for: msg.id, summary: summaryText, followUpPrompt: followUpText)
                     }
                 }
 
@@ -261,9 +253,9 @@ struct AiView: View {
                         prompt: missingCal,
                         calendars: CalendarEventHelper.activeCalendars(store.data?.calendars),
                         submittedSummary: msg.submittedCalendarAttributesSummary,
-                        busy: busy
+                        busy: store.aiBusy
                     ) { summaryText, followUpText in
-                        submitMissingCalendarAttributes(for: msg.id, summary: summaryText, followUpPrompt: followUpText)
+                        store.submitAiMissingCalendarAttributes(for: msg.id, summary: summaryText, followUpPrompt: followUpText)
                     }
                 }
 
@@ -275,7 +267,7 @@ struct AiView: View {
         }
     }
 
-    private func tasksCard(_ msg: Message) -> some View {
+    private func tasksCard(_ msg: AiChatMessage) -> some View {
         let taskLists = (store.data?.lists ?? []).filter { $0.kind == "task" }
         let allAdded = msg.tasks.allSatisfy { msg.addedTaskIds.contains($0.id) }
 
@@ -302,7 +294,7 @@ struct AiView: View {
                         kind: allAdded ? .subtle : .primary,
                         size: .compact
                     ) {
-                        addTasks(msg.tasks, in: msg.id)
+                        store.addAiSuggestedTasks(msg.tasks, in: msg.id, fallbackListId: targetListId)
                     }
                     .disabled(allAdded)
                 }
@@ -329,7 +321,7 @@ struct AiView: View {
                         }
 
                         Button {
-                            addTasks([t], in: msg.id)
+                            store.addAiSuggestedTasks([t], in: msg.id, fallbackListId: targetListId)
                         } label: {
                             Image(systemName: isAdded ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.system(size: 15))
@@ -348,7 +340,7 @@ struct AiView: View {
 
     private var floatingComposer: some View {
         LPAIComposerContainer {
-            TextField("输入指令…", text: $input, axis: .vertical)
+            TextField("输入指令…", text: $store.aiDraftInput, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(LPTheme.Typography.body)
                 .lineLimit(1...7)
@@ -498,7 +490,7 @@ struct AiView: View {
     }
 
     private var canSend: Bool {
-        !busy && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !store.aiBusy && !store.aiDraftInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - Actions
@@ -512,94 +504,76 @@ struct AiView: View {
     }
 
     private func send() {
-        let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, !busy else { return }
-        input = ""
-        dispatchUserMessage(displayText: q, wireText: q)
+        let q = store.aiDraftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !store.aiBusy else { return }
+        store.aiDraftInput = ""
+        store.sendAiMessage(displayText: q, wireText: q)
     }
+}
 
-    private func submitMissingAttributes(for messageId: UUID, summary: String, followUpPrompt: String) {
-        guard !busy else { return }
-        if let idx = messages.firstIndex(where: { $0.id == messageId }) {
-            messages[idx].submittedAttributesSummary = summary
-        }
-        dispatchUserMessage(displayText: summary, wireText: followUpPrompt)
-    }
+// MARK: - Assistant Markdown Reply + Hover Copy Action
 
-    private func submitMissingCalendarAttributes(for messageId: UUID, summary: String, followUpPrompt: String) {
-        guard !busy else { return }
-        if let idx = messages.firstIndex(where: { $0.id == messageId }) {
-            messages[idx].submittedCalendarAttributesSummary = summary
-        }
-        dispatchUserMessage(displayText: summary, wireText: followUpPrompt)
-    }
+private struct AiAssistantMarkdownReply: View {
+    let markdown: String
 
-    private func dispatchUserMessage(displayText: String, wireText: String) {
-        guard !wireText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !busy else { return }
-        messages.append(Message(role: .user, text: displayText))
+    @State private var hovering = false
+    @State private var hoveringCopy = false
+    @State private var copyToken: UUID?
+    @LPAmbient private var ambient
 
-        let currentWire = sessionWireMessages
-        busy = true
-        Task {
-            defer { busy = false }
-            do {
-                let res = try await LocalAiService.runAgentTurn(
-                    sessionWireMessages: currentWire,
-                    userMessage: wireText,
-                    store: store
-                )
-                sessionWireMessages = res.updatedWireMessages
-                messages.append(Message(
-                    role: .assistant,
-                    text: res.reply,
-                    reasoning: res.reasoning,
-                    executedActions: res.executedActions,
-                    tasks: res.suggestedTasks,
-                    missingAttributes: res.missingAttributes,
-                    missingCalendarAttributes: res.missingCalendarAttributes
-                ))
-            } catch {
-                messages.append(Message(role: .assistant, text: error.localizedDescription, isError: true))
-            }
-        }
-    }
+    private var isCopied: Bool { copyToken != nil }
 
-    private func addTasks(_ items: [ParsedTaskSuggestion], in messageId: UUID) {
-        guard let api = store.api else { return }
-        let unadded = items.filter { item in
-            guard let idx = messages.firstIndex(where: { $0.id == messageId }) else { return true }
-            return !messages[idx].addedTaskIds.contains(item.id)
-        }
-        guard !unadded.isEmpty else { return }
+    var body: some View {
+        VStack(alignment: .leading, spacing: LPTheme.Space.xs) {
+            LPMarkdownView(markdown: markdown, fontSize: 13.5, selectable: true)
 
-        let validListIds = Set((store.data?.lists ?? []).filter { $0.kind == "task" }.map(\.id))
-        let fallbackList: String? = validListIds.contains(targetListId) ? targetListId : nil
-
-        if let idx = messages.firstIndex(where: { $0.id == messageId }) {
-            for item in unadded { messages[idx].addedTaskIds.insert(item.id) }
-        }
-
-        Task {
-            for item in unadded {
-                let lid = (item.listId.flatMap { validListIds.contains($0) ? $0 : nil }) ?? fallbackList
-                var body: [String: Any] = [
-                    "title": item.title,
-                    "priority": item.priority,
-                    "tags": item.tags ?? [],
-                ]
-                if let lid {
-                    body["list_id"] = lid
+            HStack(spacing: 4) {
+                Button {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(markdown, forType: .string)
+                    let token = UUID()
+                    copyToken = token
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if copyToken == token { copyToken = nil }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11, weight: .medium))
+                            .contentTransition(.symbolEffect(.replace))
+                        Text(isCopied ? "已复制" : "复制")
+                            .font(LPTheme.Typography.micro)
+                    }
+                    .foregroundStyle(isCopied ? ambient.tint(LPTheme.success) : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 24)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(hoveringCopy && !ambient.eInk ? LPTheme.Surface.hover : Color.clear)
+                    )
+                    .overlay {
+                        if ambient.eInk && hoveringCopy {
+                            Capsule(style: .continuous)
+                                .strokeBorder(Color.primary, lineWidth: 1)
+                        }
+                    }
+                    .contentShape(Capsule(style: .continuous))
                 }
-                if let d = item.dueDate {
-                    body["due_date"] = d
-                    body["start_date"] = item.startDate ?? d
-                    body["is_all_day"] = item.isAllDay ?? !d.contains("T")
-                }
-                try? await api.sendVoid("/api/v1/tasks", method: "POST", body: body)
+                .buttonStyle(.plain)
+                .onHover { hoveringCopy = $0 }
+                .lpAnimation(LPTheme.Motion.hover, value: hoveringCopy)
+                .help(isCopied ? "已复制" : "复制回复")
+                .accessibilityLabel(isCopied ? "已复制回复" : "复制回复")
             }
-            await store.refresh()
-            store.showToast("已添加 \(unadded.count) 项任务", kind: .success)
+            .opacity(hovering || isCopied ? 1 : 0)
+            .lpAnimation(LPTheme.Motion.hover, value: hovering)
+            .padding(.leading, -6)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 

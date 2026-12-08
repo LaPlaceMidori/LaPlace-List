@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.laplace.ui.components.LaPlaceCard
@@ -47,6 +50,7 @@ import com.laplace.ui.components.LaPlaceModalSheet
 import com.laplace.ui.components.LaPlacePrimaryButton
 import com.laplace.ui.components.LaPlaceSecondaryButton
 import com.laplace.ui.components.LaPlaceSegmentedBar
+import com.laplace.ui.patterns.LaPlaceMarkdownContent
 import com.laplace.ui.theme.LaPlaceRadius
 import com.laplace.ui.theme.LaPlaceSpacing
 import com.laplace.ui.theme.LocalLaPlaceTokens
@@ -196,16 +200,33 @@ fun DailyBriefingSheet(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalLaPlaceTokens.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var rangeDays by remember { mutableStateOf(1) }
     var markdown by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
 
     fun load(days: Int) {
-        val api = repo.api ?: return
+        val api = repo.api
+        if (api == null) {
+            markdown = "尚未连接服务器，无法加载简报"
+            isError = true
+            loading = false
+            return
+        }
         loading = true
+        isError = false
         scope.launch {
-            markdown = runCatching { api.generateSummary(days) }.getOrElse { "加载简报失败：${it.message}" }
+            runCatching { api.generateSummary(days) }
+                .onSuccess {
+                    markdown = it
+                    isError = false
+                }
+                .onFailure {
+                    markdown = "加载简报失败：${it.message}"
+                    isError = true
+                }
             loading = false
         }
     }
@@ -227,30 +248,73 @@ fun DailyBriefingSheet(
                 selected = rangeDays,
                 onSelect = { rangeDays = it }
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 420.dp)
-                    .verticalScroll(rememberScrollState())
+            LaPlaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = if (tokens.isEInk) tokens.surfaceCanvas else tokens.surfaceInset,
+                contentPadding = PaddingValues(LaPlaceSpacing.md)
             ) {
-                if (loading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center),
-                        color = tokens.accent
-                    )
-                } else {
-                    Text(
-                        text = markdown.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textPrimary
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 440.dp)
+                ) {
+                    when {
+                        loading -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.align(Alignment.Center),
+                                color = tokens.accent
+                            )
+                        }
+                        isError -> {
+                            Text(
+                                text = markdown.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.danger,
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            )
+                        }
+                        else -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                LaPlaceMarkdownContent(
+                                    markdown = markdown.orEmpty(),
+                                    textColor = tokens.textPrimary,
+                                    selectable = true,
+                                    onCopyCode = { code ->
+                                        clipboardManager.setText(AnnotatedString(code))
+                                        repo.showToast("已复制代码")
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            LaPlacePrimaryButton(
-                label = "关闭",
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(LaPlaceSpacing.md)
+            ) {
+                LaPlaceSecondaryButton(
+                    label = "复制",
+                    icon = Icons.Rounded.ContentCopy,
+                    enabled = !loading && !isError && !markdown.isNullOrBlank(),
+                    onClick = {
+                        markdown?.takeIf { it.isNotBlank() }?.let { text ->
+                            clipboardManager.setText(AnnotatedString(text))
+                            repo.showToast("已复制简报")
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                LaPlacePrimaryButton(
+                    label = "关闭",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1.3f)
+                )
+            }
             Spacer(modifier = Modifier.height(LaPlaceSpacing.xs))
         }
     }
